@@ -69,8 +69,8 @@ class RubikaBotApiClient(
         }
 
         // Optional endpoint types supported by Rubika Bot API v3
-        val queryRes = updateBotEndpoint(token, cleanBase, "ReceiveQuery")
-        val selectionRes = updateBotEndpoint(token, cleanBase, "GetSelectionItem")
+        val queryRes = updateBotEndpoint(token, "$cleanBase/receiveQuery", "ReceiveQuery")
+        val selectionRes = updateBotEndpoint(token, "$cleanBase/getSelectionItem", "GetSelectionItem")
 
         val extraDetails = buildList {
             add("ReceiveUpdate ✓")
@@ -87,6 +87,23 @@ class RubikaBotApiClient(
                 detailMessage = extraDetails
             )
         )
+    }
+
+    /**
+     * Clears webhook endpoints so Rubika queues updates for getUpdates (Long Polling / Bridge).
+     */
+    suspend fun clearWebhookEndpoints(botToken: String): ApiResult<String> = withContext(Dispatchers.IO) {
+        val token = normalizeToken(botToken)
+        if (token.isBlank()) return@withContext ApiResult.Error("توکن ربات روبیکا خالی است.")
+        val r1 = updateBotEndpoint(token, "", "ReceiveUpdate")
+        val r2 = updateBotEndpoint(token, "", "ReceiveInlineMessage")
+        when {
+            r1 is ApiResult.Success || r2 is ApiResult.Success ->
+                ApiResult.Success("وب‌هوک روبیکا پاک شد؛ دریافت پیام با getUpdates فعال گردید.")
+            r1 is ApiResult.Error -> r1
+            r2 is ApiResult.Error -> r2
+            else -> ApiResult.Success("درخواست پاک‌سازی وب‌هوک ارسال شد.")
+        }
     }
 
     suspend fun updateBotEndpoint(
@@ -175,6 +192,7 @@ class RubikaBotApiClient(
             val req = Request.Builder()
                 .url(url)
                 .header("Accept", "application/json")
+                .header("User-Agent", "Mozilla/5.0 (compatible; MargoBotStudio/3.0)")
                 .post(bodyJson.toString().toRequestBody(jsonMediaType))
                 .build()
 

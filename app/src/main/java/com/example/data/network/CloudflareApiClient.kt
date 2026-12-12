@@ -485,6 +485,24 @@ class CloudflareApiClient(
         }
     }
 
+    suspend fun testWorkerRubikaEdge(workerUrl: String): ApiResult<JSONObject> = withContext(Dispatchers.IO) {
+        try {
+            val base = workerUrl.trim().trimEnd('/')
+            val url = "$base/test-rubika".toHttpUrl()
+            val req = Request.Builder().url(url).get().build()
+            client.newCall(req).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (resp.isSuccessful && body.isNotBlank()) {
+                    ApiResult.Success(JSONObject(body))
+                } else {
+                    ApiResult.Error("پاسخ HTTP ${resp.code}: $body", resp.code)
+                }
+            }
+        } catch (e: Exception) {
+            ApiResult.Error("خطا در تست ارتباط ورکر با روبیکا: ${e.localizedMessage ?: "نامشخص"}")
+        }
+    }
+
     suspend fun sendWebhookSimulation(
         workerUrl: String,
         pathSuffix: String,

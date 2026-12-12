@@ -226,7 +226,7 @@ async function handleBotEvent(ctx, env) {
     return;
   }
 
-  if (ctx.text === "/start" || ctx.buttonId === "help_ai") {
+  if (ctx.text === "/start" || ctx.text === "/help" || ctx.buttonId === "help_ai") {
     await ctx.reply(
       "🤖 سلام! من ربات هوش مصنوعی هستم.\nهر سوالی دارید بنویسید تا پاسخ دهم.\n\nدستور /clear حافظه گفتگو را پاک می‌کند.",
       [[{ id: "clear_chat", label: "شروع گفتگوی جدید 🧹" }]]
@@ -298,7 +298,7 @@ async function handleBotEvent(ctx) {
 
   const myPair = await ctx.kvGet("pair_" + ctx.userId, null);
 
-  if (ctx.text === "/start") {
+  if (ctx.text === "/start" || ctx.text === "/help") {
     await ctx.reply(welcome, mainButtons);
     return;
   }
@@ -385,7 +385,7 @@ async function handleBotEvent(ctx) {
     return;
   }
 
-  if (!ctx.isGroup && (ctx.text === "/start" || ctx.buttonId === "guard_help")) {
+  if (!ctx.isGroup && (ctx.text === "/start" || ctx.text === "/help" || ctx.buttonId === "guard_help")) {
     await ctx.reply(
       "🛡️ ربات ضد تبلیغات و مدیریت گروه فعال است!\n\nکافیست ربات را به گروه تلگرام یا روبیکا اضافه و ادمین کنید.\n\nدستورات ادمین در گروه:\n/lock link — قفل لینک و آیدی\n/unlock link — باز کردن لینک\n/lock flood — قفل رگبار پیام\n/stats — آمار پاک‌سازی گروه"
     );
@@ -937,7 +937,7 @@ async function handleBotEvent(ctx) {
 
     private fun musicFinderHandler(): String = """
 async function handleBotEvent(ctx) {
-  if (ctx.text === "/start") {
+  if (ctx.text === "/start" || ctx.text === "/help") {
     await ctx.reply("🎵 به ربات موزیک‌یاب خوش آمدید!\nنام آهنگ یا خواننده (فارسی یا انگلیسی) را ارسال کنید تا مشخصات و پیش‌نمایش آن را پیدا کنم.");
     return;
   }
@@ -971,7 +971,7 @@ async function handleBotEvent(ctx) {
 
     private fun mediaInfoHandler(): String = """
 async function handleBotEvent(ctx) {
-  if (ctx.text === "/start") {
+  if (ctx.text === "/start" || ctx.text === "/help") {
     await ctx.reply("🎬 ربات تحلیل و اطلاعات لینک رسانه\nلینک یوتیوب، ویمیو، ساندکلود یا هر صفحه وب را ارسال کنید تا عنوان، نویسنده، کاور و اطلاعات آن استخراج شود.");
     return;
   }
@@ -1022,7 +1022,7 @@ async function handleBotEvent(ctx) {
 
   const rules = await ctx.kvGet("auto_rules", { "سلام": "سلام! چطور می‌تونم کمکتون کنم؟" });
 
-  if (ctx.text === "/start") {
+  if (ctx.text === "/start" || ctx.text === "/help") {
     const msg = "📢 ربات مدیریت کانال و پاسخ‌گوی خودکار آماده است!" +
       (ctx.isAdmin() ? "\n\nدستورات ادمین:\n/addrule کلیدواژه | پاسخ\n/rules — لیست قوانین\n/delrule کلیدواژه\n/broadcast متن — ارسال همگانی (" + users.length + " کاربر)\n/post متن — ارسال به کانال تنظیم‌شده" : "");
     await ctx.reply(msg);
@@ -1207,7 +1207,7 @@ async function handleBotEvent(ctx) {
 async function handleBotEvent(ctx) {
   const greeting = ctx.config.CUSTOM_GREETING || "سلام! من ربات اختصاصی مارگو روی کلادفلر هستم.";
 
-  if (ctx.text === "/start" || ctx.buttonId === "btn_home") {
+  if (ctx.text === "/start" || ctx.text === "/help" || ctx.buttonId === "btn_home") {
     await ctx.reply(greeting, [
       [{ id: "btn_ping", label: "تست سرعت کلادفلر ⚡" }],
       [{ id: "btn_info", label: "اطلاعات چت من ℹ️" }]

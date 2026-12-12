@@ -87,6 +87,46 @@ data class RubikaUpdatesPage(
     val nextOffsetId: String
 )
 
+data class WorkerLogEntry(
+    val at: String,
+    val level: String,
+    val source: String,
+    val detail: String
+)
+
+data class BotStoreProduct(
+    val id: String,
+    val name: String,
+    val price: String,
+    val desc: String
+)
+
+data class BotStoreOrder(
+    val id: String,
+    val userId: String,
+    val chatId: String,
+    val platform: String,
+    val total: String,
+    val status: String,
+    val createdAt: String,
+    val itemsSummary: String
+)
+
+data class BotSupportTicket(
+    val id: String,
+    val userId: String,
+    val chatId: String,
+    val platform: String,
+    val message: String,
+    val status: String,
+    val createdAt: String
+)
+
+data class BotBroadcastUser(
+    val chatId: String,
+    val platform: String
+)
+
 sealed interface ApiResult<out T> {
     data class Success<T>(val data: T) : ApiResult<T>
     data class Error(val message: String, val code: Int = -1) : ApiResult<Nothing>

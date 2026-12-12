@@ -76,16 +76,33 @@ async function tgCall(token, method, payload, env = null) {
 async function rubikaCall(token, method, payload, env = null, outbox = null) {
   if (!token) return null;
   try {
-    const res = await fetch("https://botapi.rubika.ir/v3/" + token + "/" + method, {
+    const fetchOpts = {
       method: "POST",
-      headers: { "Content-Type": "application/json", "Accept": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "User-Agent": "Mozilla/5.0 (compatible; MargoBotWorker/3.0)"
+      },
       body: JSON.stringify(payload || {})
-    });
-    const data = await res.json().catch(() => null);
+    };
+    if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
+      fetchOpts.signal = AbortSignal.timeout(10000);
+    }
+    const res = await fetch("https://botapi.rubika.ir/v3/" + token + "/" + method, fetchOpts);
+    const rawText = await res.text().catch(() => "");
+    const data = safeJsonParse(rawText, null);
     const statusOk = data && String(data.status || "").toUpperCase() === "OK";
     if (!res.ok || !statusOk) {
-      if (env) await appendLog(env, "error", "rubika:" + method, data || ("HTTP " + res.status));
+      if (env) {
+        await appendLog(
+          env,
+          "error",
+          "rubika:" + method,
+          data || ("HTTP " + res.status + " " + rawText.slice(0, 180))
+        );
+      }
       if (outbox) outbox.push({ method, payload: payload || {} });
+      return data || { status: "HTTP_" + res.status, status_det: rawText.slice(0, 180) };
     }
     return data;
   } catch (err) {
@@ -141,9 +158,16 @@ async function sendToPlatform(env, platform, chatId, text, buttonsGrid = [], out
     const body = { chat_id: String(chatId), text: safeText };
     const kp = toRubikaKeypad(buttonsGrid);
     if (kp) body.inline_keypad = kp;
-    const res = await rubikaCall(env.RUBIKA_TOKEN, "sendMessage", body, env, outbox);
-    if (res && String(res.status || "").toUpperCase() !== "OK" && kp) {
-      return rubikaCall(env.RUBIKA_TOKEN, "sendMessage", { chat_id: String(chatId), text: safeText }, env, outbox);
+    // Try with inline_keypad first; only push into bridge outbox if final send also fails
+    const res = await rubikaCall(env.RUBIKA_TOKEN, "sendMessage", body, env, kp ? null : outbox);
+    const statusOk = res && String(res.status || "").toUpperCase() === "OK";
+    if (!statusOk && kp) {
+      // If edge reached Rubika API and rejected inline_keypad, retry plain text via edge
+      if (res && res.status && !String(res.status).startsWith("HTTP_")) {
+        return rubikaCall(env.RUBIKA_TOKEN, "sendMessage", { chat_id: String(chatId), text: safeText }, env, outbox);
+      }
+      // Edge could not reach Rubika at all: enqueue original rich message for phone bridge
+      if (outbox) outbox.push({ method: "sendMessage", payload: body });
     }
     return res;
   }
@@ -228,8 +252,9 @@ function normalizeRubikaUpdateObject(upd) {
     };
   }
   const chatId = String(upd.chat_id || "");
-  if (!chatId && !upd.new_message) return null;
+  if (!chatId && !upd.new_message && !upd.updated_message) return null;
   const nm = upd.new_message || upd.updated_message || {};
+  if (String(nm.sender_type || "").toLowerCase() === "bot") return null;
   const buttonId = nm.aux_data?.button_id || "";
   const file = nm.file || {};
   const eventType = String(upd.type || "NewMessage");
@@ -318,8 +343,13 @@ function normalizeIncoming(pathname, body) {
     return normalizeRubikaUpdateObject(body.update);
   }
 
+  // Rubika v3 Nested data.update
+  if (body.data && body.data.update) {
+    return normalizeRubikaUpdateObject(body.data.update);
+  }
+
   // Rubika v3 Direct Update Object (from getUpdates)
-  if (body.chat_id && (body.new_message || body.type)) {
+  if (body.chat_id && (body.new_message || body.updated_message || body.type)) {
     return normalizeRubikaUpdateObject(body);
   }
 
@@ -423,6 +453,22 @@ export default {
           logs: Array.isArray(logs) ? logs : []
         });
       }
+      if (url.pathname === "/test-rubika") {
+        if (!env.RUBIKA_TOKEN) {
+          return Response.json({ ok: false, hasRubikaToken: false, rubikaReachable: false, detail: "RUBIKA_TOKEN missing" });
+        }
+        const me = await rubikaCall(env.RUBIKA_TOKEN, "getMe", {}, env);
+        const reachable = Boolean(me && String(me.status || "").toUpperCase() === "OK");
+        const botObj = me?.data?.bot || {};
+        return Response.json({
+          ok: reachable,
+          hasRubikaToken: true,
+          rubikaReachable: reachable,
+          botTitle: botObj.bot_title || "",
+          username: botObj.username || "",
+          detail: reachable ? "Cloudflare edge connected to botapi.rubika.ir" : (me?.status_det || me?.status || "Cloudflare edge failed to reach botapi.rubika.ir")
+        });
+      }
       if (url.pathname === "/poll-rubika") {
         const pollRes = await pollRubikaUpdates(env);
         return Response.json(pollRes);
@@ -449,6 +495,7 @@ export default {
     try {
       body = await request.json();
     } catch {
+      await appendLog(env, "warn", "post:" + url.pathname, "Invalid JSON body received");
       return Response.json({ status: "OK", error: "Invalid JSON" });
     }
 
@@ -465,13 +512,32 @@ export default {
       return Response.json(tgResp || { ok: false, description: "Telegram request failed" });
     }
 
+    const collectOutbox = url.searchParams.get("bridge") === "1" || request.headers.get("X-Margo-Bridge") === "1";
+
+    if (!collectOutbox) {
+      await appendLog(env, "info", "webhook_hit:" + url.pathname, JSON.stringify(body).slice(0, 240));
+    }
+
+    if (Array.isArray(body.updates)) {
+      let processed = 0;
+      const allActions = [];
+      for (const upd of body.updates) {
+        const ev = normalizeRubikaUpdateObject(upd);
+        if (ev && ev.chatId) {
+          const r = await processNormalizedEvent(ev, env, collectOutbox);
+          if (r.handled) processed++;
+          if (Array.isArray(r.pendingActions)) allActions.push(...r.pendingActions);
+        }
+      }
+      return Response.json({ status: "OK", handled: processed > 0, processed, pendingActions: allActions });
+    }
+
     const event = normalizeIncoming(url.pathname, body);
     if (!event || !event.chatId) {
       await appendLog(env, "warn", "webhook:" + url.pathname, "Ignored payload: " + JSON.stringify(body).slice(0, 220));
       return Response.json({ status: "OK", ignored: true });
     }
 
-    const collectOutbox = url.searchParams.get("bridge") === "1" || request.headers.get("X-Margo-Bridge") === "1";
     const result = await processNormalizedEvent(event, env, collectOutbox);
     return Response.json({ status: "OK", ...result });
   },

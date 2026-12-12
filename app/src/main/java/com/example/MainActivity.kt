@@ -59,10 +59,10 @@ object MargoRoutes {
     const val MY_BOTS = "my_bots"
     const val SETTINGS = "settings"
     const val DEPLOY = "deploy/{templateId}"
-    const val MANAGE_BOT = "manage/{botId}"
+    const val MANAGE_BOT = "manage/{botId}?tab={tab}"
 
     fun deployRoute(templateId: String) = "deploy/$templateId"
-    fun manageRoute(botId: String) = "manage/$botId"
+    fun manageRoute(botId: String, tab: Int = 0) = "manage/$botId?tab=$tab"
 }
 
 private data class TopNavItem(
@@ -207,10 +207,13 @@ fun MargoApp(viewModel: MargoViewModel = viewModel()) {
                                     bots = deployedBots,
                                     uiState = uiState,
                                     cfConnected = credentials.isVerified && credentials.apiToken.isNotBlank(),
-                                    onSelectBot = { botId ->
+                                    onSelectBot = { botId, tab ->
                                         viewModel.clearTestConsole()
-                                        navController.navigate(MargoRoutes.manageRoute(botId))
+                                        viewModel.clearTokenCheck()
+                                        navController.navigate(MargoRoutes.manageRoute(botId, tab))
                                     },
+                                    onToggleRubikaBridge = viewModel::toggleRubikaBridge,
+                                    onRepairWebhooks = viewModel::repairWebhooks,
                                     onCreateNew = { navigateTopLevel(MargoRoutes.STUDIO) },
                                     onSyncWorkers = { viewModel.syncWorkersFromCloudflare() }
                                 )
@@ -251,23 +254,44 @@ fun MargoApp(viewModel: MargoViewModel = viewModel()) {
 
                             composable(
                                 route = MargoRoutes.MANAGE_BOT,
-                                arguments = listOf(navArgument("botId") { type = NavType.StringType })
+                                arguments = listOf(
+                                    navArgument("botId") { type = NavType.StringType },
+                                    navArgument("tab") {
+                                        type = NavType.IntType
+                                        defaultValue = 0
+                                    }
+                                )
                             ) { entry ->
                                 val botId = entry.arguments?.getString("botId") ?: ""
+                                val initialTab = entry.arguments?.getInt("tab") ?: 0
                                 val bot = deployedBots.firstOrNull { it.id == botId }
                                 if (bot != null) {
                                     BotDetailManageScreen(
                                         bot = bot,
                                         uiState = uiState,
+                                        initialTab = initialTab,
                                         onBack = { navController.popBackStack() },
+                                        onResetManageState = viewModel::resetPerBotManageState,
+                                        onToggleWorkerActive = viewModel::toggleWorkerActive,
                                         onRepairWebhooks = viewModel::repairWebhooks,
                                         onCheckDiagnostics = viewModel::checkBotDiagnostics,
                                         onPingWorker = viewModel::pingWorker,
                                         onFetchWorkerLogs = viewModel::fetchWorkerLogs,
+                                        onRefreshStructuredLogs = viewModel::refreshStructuredLogs,
+                                        onLoadContentManager = viewModel::loadBotContentManager,
+                                        onAddStoreProduct = viewModel::addStoreProduct,
+                                        onDeleteStoreProduct = viewModel::deleteStoreProduct,
+                                        onUpdateOrderStatus = viewModel::updateOrderStatus,
+                                        onReplyTicket = viewModel::replyToTicket,
+                                        onAddAutoRule = viewModel::addAutoRule,
+                                        onDeleteAutoRule = viewModel::deleteAutoRule,
+                                        onClearAnonQueue = viewModel::clearAnonQueue,
+                                        onSendMessageOrBroadcast = viewModel::sendMessageOrBroadcast,
+                                        onVerifyToken = viewModel::verifySingleBotToken,
+                                        onUpdateBotSettings = viewModel::updateBotSettings,
                                         onTriggerWorkerRubikaPoll = viewModel::triggerWorkerRubikaPoll,
                                         onPollRubikaOnce = viewModel::pollRubikaOnce,
                                         onToggleRubikaBridge = viewModel::toggleRubikaBridge,
-                                        onStopRubikaBridge = viewModel::stopRubikaBridge,
                                         onSimulateRubikaWebhook = viewModel::simulateRubikaWebhook,
                                         onSimulateTelegramWebhook = viewModel::simulateTelegramWebhook,
                                         onSendTestMessage = viewModel::sendDirectTestMessage,

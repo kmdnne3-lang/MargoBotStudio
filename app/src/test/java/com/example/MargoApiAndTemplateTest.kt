@@ -1,11 +1,19 @@
 package com.example
 
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.example.data.local.CredentialsStore
+import com.example.data.local.DeployedBotEntity
+import com.example.data.local.MargoDatabase
 import com.example.data.network.CloudflareApiClient
 import com.example.data.network.RubikaBotApiClient
 import com.example.data.network.TelegramBotApiClient
 import com.example.data.repository.BotRepository
 import com.example.data.templates.BotTemplateCatalog
 import com.example.domain.model.ApiResult
+import com.example.domain.model.BotBroadcastUser
+import com.example.domain.model.BotPlatform
+import com.example.domain.model.BotStoreProduct
 import kotlinx.coroutines.test.runTest
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
@@ -100,6 +108,13 @@ class MargoApiAndTemplateTest {
         assertTrue(capturedTypes.contains("ReceiveInlineMessage"))
         assertTrue(capturedUrls.contains("https://my-bot.demo.workers.dev/receiveUpdate"))
         assertTrue(capturedUrls.contains("https://my-bot.demo.workers.dev/receiveInlineMessage"))
+
+        capturedTypes.clear()
+        capturedUrls.clear()
+        val clearRes = rubika.clearWebhookEndpoints("rubika_tok_123")
+        assertTrue(clearRes is ApiResult.Success)
+        assertEquals(listOf("ReceiveUpdate", "ReceiveInlineMessage"), capturedTypes)
+        assertEquals(listOf("", ""), capturedUrls)
     }
 
     @Test
@@ -237,6 +252,7 @@ class MargoApiAndTemplateTest {
             assertTrue("Missing Rubika inline_keypad in ${tpl.id}", js.contains("inline_keypad"))
             assertTrue("Missing Telegram endpoint in ${tpl.id}", js.contains("api.telegram.org/bot"))
             assertTrue("Missing /logs endpoint in ${tpl.id}", js.contains("/logs"))
+            assertTrue("Missing /test-rubika endpoint in ${tpl.id}", js.contains("/test-rubika"))
             assertTrue("Missing /poll-rubika endpoint in ${tpl.id}", js.contains("/poll-rubika"))
             assertTrue("Missing scheduled handler in ${tpl.id}", js.contains("async scheduled(event, env, ctx)"))
 
@@ -254,6 +270,8 @@ class MargoApiAndTemplateTest {
         if (nodeBin != null) {
             val workerCode = BotTemplateCatalog.generateWorkerScript("anon_chat", "تست مارگو")
             val b64 = android.util.Base64.encodeToString(workerCode.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP)
+            val aiCode = BotTemplateCatalog.generateWorkerScript("ai_assistant", "تست هوش")
+            val aiB64 = android.util.Base64.encodeToString(aiCode.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP)
             val harness = """
                 import assert from 'node:assert/strict';
                 const calls = [];
@@ -261,16 +279,26 @@ class MargoApiAndTemplateTest {
                 globalThis.fetch = async (url, opts) => {
                   const body = opts?.body ? JSON.parse(opts.body) : {};
                   calls.push({ url: String(url), body });
+                  if (String(url).includes('/getMe')) {
+                    return new Response(JSON.stringify({ status: 'OK', data: { bot: { bot_title: 'تست', username: 'test_bot' } } }), { status: 200 });
+                  }
                   if (String(url).includes('/getUpdates')) {
                     return new Response(JSON.stringify({
                       status: 'OK',
                       data: {
                         next_offset_id: 'off_99',
-                        updates: [{
-                          type: 'NewMessage',
-                          chat_id: 'b0POLLCHAT',
-                          new_message: { message_id: 505, text: '/start', sender_id: 'u0POLLUSER' }
-                        }]
+                        updates: [
+                          {
+                            type: 'NewMessage',
+                            chat_id: 'b0POLLCHAT',
+                            new_message: { message_id: 505, text: '/start', sender_id: 'u0POLLUSER', sender_type: 'User' }
+                          },
+                          {
+                            type: 'NewMessage',
+                            chat_id: 'b0POLLCHAT',
+                            new_message: { message_id: 506, text: 'bot echo', sender_id: 'b0BOT', sender_type: 'Bot' }
+                          }
+                        ]
                       }
                     }), { status: 200 });
                   }
@@ -295,10 +323,13 @@ class MargoApiAndTemplateTest {
                   }
                 };
 
-                // 1. Health check exposes hasTgToken & hasRubikaToken
+                // 1. Health check & /test-rubika edge probe
                 const healthResp = await (await worker.fetch(new Request('https://w.example.workers.dev/'), env, {})).json();
                 assert.equal(healthResp.hasTgToken, true);
                 assert.equal(healthResp.hasRubikaToken, true);
+                const probeResp = await (await worker.fetch(new Request('https://w.example.workers.dev/test-rubika'), env, {})).json();
+                assert.equal(probeResp.rubikaReachable, true);
+                assert.equal(probeResp.username, 'test_bot');
 
                 // 2. Telegram /start webhook triggers sendMessage to Telegram API
                 await worker.fetch(new Request('https://w.example.workers.dev/telegram', {
@@ -338,7 +369,17 @@ class MargoApiAndTemplateTest {
                 assert.equal(goodProxy.ok, true);
                 assert.ok(calls.some(c => c.url.includes('https://api.telegram.org/bot12345:TG_SECRET/setWebhook')));
 
-                // 7. ?bridge=1 returns pendingActions if Rubika API is unreachable from Cloudflare edge
+                // 7. ai_assistant /help responds immediately without needing AI binding
+                const aiSrc = Buffer.from('$aiB64', 'base64').toString('utf8');
+                const aiWorker = (await import('data:text/javascript;base64,' + Buffer.from(aiSrc).toString('base64'))).default;
+                const helpRes = await (await aiWorker.fetch(new Request('https://w.example.workers.dev/receiveUpdate', {
+                  method: 'POST',
+                  body: JSON.stringify({ update: { type: 'NewMessage', chat_id: 'b0AIHELP', new_message: { message_id: 707, text: '/help', sender_id: 'u0AI' } } })
+                }), env, {})).json();
+                assert.equal(helpRes.handled, true);
+                assert.ok(calls.some(c => c.body.chat_id === 'b0AIHELP' && c.body.text.includes('هوش مصنوعی')));
+
+                // 8. ?bridge=1 returns pendingActions (once per reply) if Rubika API is unreachable from Cloudflare edge
                 const origFetch = globalThis.fetch;
                 globalThis.fetch = async (url, opts) => {
                   if (String(url).includes('botapi.rubika.ir')) {
@@ -351,7 +392,7 @@ class MargoApiAndTemplateTest {
                   body: JSON.stringify({ type: 'NewMessage', chat_id: 'b0BRIDGE', new_message: { message_id: 909, text: '/start', sender_id: 'u0B' } })
                 }), env, {})).json();
                 assert.equal(bridgeResp.handled, true);
-                assert.ok(Array.isArray(bridgeResp.pendingActions) && bridgeResp.pendingActions.length >= 1);
+                assert.equal(bridgeResp.pendingActions.length, 1);
                 assert.equal(bridgeResp.pendingActions[0].method, 'sendMessage');
                 assert.equal(bridgeResp.pendingActions[0].payload.chat_id, 'b0BRIDGE');
 
@@ -374,5 +415,144 @@ class MargoApiAndTemplateTest {
         assertEquals("margo-ai-bot-1", BotRepository.sanitizeWorkerName("Margo AI Bot 1!"))
         assertEquals("bot-123worker", BotRepository.sanitizeWorkerName("123worker"))
         assertEquals("margo-studio", BotRepository.sanitizeSubdomain("a"))
+    }
+
+    @Test
+    fun `per-bot management operations read and update KV content, tickets, orders, logs, broadcast, and worker state`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val credsStore = CredentialsStore(context)
+        credsStore.saveCloudflareConfig("cf_tok_mgr", "acc_mgr", "TestAcc", "margo", true)
+        val db = Room.inMemoryDatabaseBuilder(context, MargoDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+
+        try {
+            val kvStore = mutableMapOf(
+                "store_orders" to """[{"id":"ORD-101","userId":"u1","chatId":"c_rub_1","platform":"rubika","total":250000,"status":"در انتظار بررسی","createdAt":"2026-12-12T10:00:00Z","items":[{"name":"پکیج ویژه"}]}]""",
+                "tickets_list" to """[{"id":"55123","userId":"u2","chatId":"998877","platform":"telegram","message":"سلام مشکل پرداخت دارم","status":"باز","createdAt":"2026-12-12T10:01:00Z"}]"""
+            )
+            val sentMessages = mutableListOf<String>()
+            var lastSubdomainEnabled: Boolean? = null
+
+            val client = fakeClient { req, bodyStr ->
+                val url = req.url.toString()
+                when {
+                    url.endsWith("/logs") -> {
+                        200 to """{"ok":true,"logs":[{"at":"2026-12-12T10:05:00Z","level":"info","source":"incoming:rubika","detail":"{\"chatId\":\"c_rub_1\",\"text\":\"/start\"}"}]}"""
+                    }
+                    url.contains("/storage/kv/namespaces/kv_1/values/") -> {
+                        val key = req.url.pathSegments.last()
+                        when (req.method) {
+                            "GET" -> {
+                                val v = kvStore[key]
+                                if (v != null) 200 to v else 404 to """{"success":false,"errors":[{"message":"not found"}]}"""
+                            }
+                            "PUT" -> {
+                                kvStore[key] = bodyStr
+                                200 to """{"success":true,"errors":[],"result":{}}"""
+                            }
+                            "DELETE" -> {
+                                kvStore.remove(key)
+                                200 to """{"success":true,"errors":[],"result":{}}"""
+                            }
+                            else -> 400 to """{}"""
+                        }
+                    }
+                    url.endsWith("/subdomain") -> {
+                        val j = JSONObject(bodyStr)
+                        lastSubdomainEnabled = j.getBoolean("enabled")
+                        200 to """{"success":true,"errors":[],"result":{"enabled":$lastSubdomainEnabled}}"""
+                    }
+                    url.contains("botapi.rubika.ir") && url.endsWith("/sendMessage") -> {
+                        sentMessages += "rubika:$bodyStr"
+                        200 to """{"status":"OK","data":{"message_id":"r_sent_1"}}"""
+                    }
+                    url.contains("api.telegram.org") && url.endsWith("/sendMessage") -> {
+                        sentMessages += "telegram:$bodyStr"
+                        200 to """{"ok":true,"result":{"message_id":777}}"""
+                    }
+                    else -> 200 to """{"ok":true,"status":"OK"}"""
+                }
+            }
+
+            val repo = BotRepository(
+                credentialsStore = credsStore,
+                botDao = db.deployedBotDao(),
+                cloudflareApi = CloudflareApiClient(client = client),
+                telegramApi = TelegramBotApiClient(client = client),
+                rubikaApi = RubikaBotApiClient(client = client)
+            )
+
+            val bot = DeployedBotEntity(
+                id = "bot_mgr_1",
+                displayName = "فروشگاه مارگو",
+                workerName = "margo-store-1",
+                workerUrl = "https://margo-store-1.margo.workers.dev",
+                platformName = BotPlatform.DUAL.name,
+                templateId = "store_panel",
+                telegramToken = "12345:TG_MGR",
+                telegramUsername = "margo_store_bot",
+                rubikaToken = "RUB_MGR",
+                rubikaUsername = "margo_rub_bot",
+                kvNamespaceId = "kv_1",
+                adminChatId = "1001",
+                aiApiKey = "",
+                extraConfigJson = "{}",
+                workerScript = "",
+                webhookStatusMessage = "متصل ✓",
+                lastDeployedAt = 1L,
+                isActive = true
+            )
+
+            // 1. Structured logs
+            val logsRes = repo.fetchStructuredWorkerLogs(bot.workerUrl)
+            assertTrue(logsRes is ApiResult.Success)
+            val logs = (logsRes as ApiResult.Success).data
+            assertEquals(1, logs.size)
+            assertEquals("incoming:rubika", logs[0].source)
+
+            // 2. Store products save & load
+            val saveProd = repo.saveStoreProducts("kv_1", listOf(BotStoreProduct("p1", "اشتراک طلایی", "190000", "۱ ماهه")))
+            assertTrue(saveProd is ApiResult.Success)
+            val loadedProd = repo.loadStoreProducts("kv_1")
+            assertTrue(loadedProd is ApiResult.Success)
+            assertEquals("اشتراک طلایی", (loadedProd as ApiResult.Success).data.first().name)
+
+            // 3. Store order update notifies customer via Rubika
+            val ordRes = repo.updateStoreOrderStatus(bot, "ORD-101", "ارسال شد")
+            assertTrue(ordRes is ApiResult.Success)
+            val ordersAfter = (repo.loadStoreOrders("kv_1") as ApiResult.Success).data
+            assertEquals("ارسال شد", ordersAfter.first().status)
+            assertTrue(sentMessages.any { it.startsWith("rubika:") && it.contains("ORD-101") })
+
+            // 4. Support ticket reply sends Telegram message & marks answered
+            val tRes = repo.replySupportTicket(bot, "55123", "بررسی و حل شد")
+            assertTrue(tRes is ApiResult.Success)
+            val ticketsAfter = (repo.loadSupportTickets("kv_1") as ApiResult.Success).data
+            assertEquals("پاسخ داده شد", ticketsAfter.first().status)
+            assertTrue(sentMessages.any { it.startsWith("telegram:") && it.contains("55123") })
+
+            // 5. Auto-reply rules save & load
+            assertTrue(repo.saveAutoRules("kv_1", mapOf("قیمت" to "۱۰۰ هزار تومان")) is ApiResult.Success)
+            val rulesAfter = (repo.loadAutoRules("kv_1") as ApiResult.Success).data
+            assertEquals("۱۰۰ هزار تومان", rulesAfter["قیمت"])
+
+            // 6. Broadcast to mixed Rubika + Telegram targets
+            val bcRes = repo.broadcastToTargets(
+                bot,
+                listOf(BotBroadcastUser("c_rub_1", "rubika"), BotBroadcastUser("998877", "telegram")),
+                "اطلاعیه جدید"
+            )
+            assertTrue(bcRes is ApiResult.Success)
+            assertEquals(2 to 0, (bcRes as ApiResult.Success).data)
+
+            // 7. Pause & resume worker state
+            val pauseRes = repo.setWorkerActiveState(bot, false)
+            assertTrue(pauseRes is ApiResult.Success)
+            assertEquals(false, lastSubdomainEnabled)
+            assertEquals(false, (pauseRes as ApiResult.Success).data.isActive)
+        } finally {
+            db.close()
+        }
     }
 }
