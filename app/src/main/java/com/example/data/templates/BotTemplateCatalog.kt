@@ -1,0 +1,1231 @@
+package com.example.data.templates
+
+import com.example.domain.model.BotCategory
+import com.example.domain.model.BotConfigField
+import com.example.domain.model.BotPlatform
+import com.example.domain.model.BotTemplate
+
+object BotTemplateCatalog {
+
+    val allTemplates: List<BotTemplate> = listOf(
+        BotTemplate(
+            id = "ai_assistant",
+            titleFa = "ربات هوش مصنوعی متصل به توکن",
+            subtitleFa = "پاسخ‌گویی هوشمند با حافظه گفتگو",
+            descriptionFa = "پشتیبانی از Workers AI کلادفلر (بدون نیاز به کلید اضافه)، Gemini API یا OpenAI با ذخیره تاریخچه چت هر کاربر در KV.",
+            category = BotCategory.AI,
+            supportedPlatforms = listOf(BotPlatform.TELEGRAM, BotPlatform.RUBIKA, BotPlatform.DUAL),
+            features = listOf("حافظه مکالمه در KV", "Workers AI رایگان کلادفلر", "پشتیبانی از Gemini و OpenAI", "دکمه پاک‌سازی گفتگو"),
+            configFields = listOf(
+                BotConfigField("AI_PROVIDER", "سرویس هوش مصنوعی (cf / gemini / openai)", "cf", defaultValue = "cf"),
+                BotConfigField("AI_MODEL", "نام مدل هوش مصنوعی", "@cf/meta/llama-3.1-8b-instruct", defaultValue = "@cf/meta/llama-3.1-8b-instruct"),
+                BotConfigField("SYSTEM_PROMPT", "دستور شخصیت ربات (System Prompt)", "تو یک دستیار هوشمند فارسی‌زبان، دقیق و مودب هستی.", defaultValue = "تو یک دستیار هوشمند فارسی‌زبان، دقیق و مودب هستی.", isMultiline = true)
+            ),
+            usesAiBinding = true,
+            isPopular = true
+        ),
+        BotTemplate(
+            id = "anon_chat",
+            titleFa = "ربات چت ناشناس حرفه‌ای",
+            subtitleFa = "صف انتظار، اتصال تصادفی و گفتگو",
+            descriptionFa = "کاربران را در صف KV به صورت ناشناس به هم متصل می‌کند؛ همراه با دکمه نفر بعدی، قطع مکالمه، پروفایل و گزارش تخلف.",
+            category = BotCategory.SOCIAL,
+            supportedPlatforms = listOf(BotPlatform.TELEGRAM, BotPlatform.RUBIKA, BotPlatform.DUAL),
+            features = listOf("صف اتصال لحظه‌ای در KV", "ارسال ناشناس پیام و فایل", "قطع گفتگو و نفر بعدی", "پروفایل کاربر و آمار"),
+            configFields = listOf(
+                BotConfigField("WELCOME_TEXT", "پیام خوش‌آمدگویی چت ناشناس", "به ربات چت ناشناس خوش آمدی! برای شروع روی دکمه جستجو بزن.", defaultValue = "به ربات چت ناشناس خوش آمدی! برای شروع روی دکمه جستجو بزن.", isMultiline = true)
+            ),
+            isPopular = true
+        ),
+        BotTemplate(
+            id = "group_guard",
+            titleFa = "ضد تبلیغات و مدیریت گروه",
+            subtitleFa = "حذف لینک، ضدفحش و ضداسپم خودکار",
+            descriptionFa = "حذف فوری لینک‌ها و آیدی‌ها، محدودیت اسپم (Anti-Flood)، سیستم اخطار سه‌مرحله‌ای با بن خودکار و پنل قفل ادمین.",
+            category = BotCategory.MODERATION,
+            supportedPlatforms = listOf(BotPlatform.TELEGRAM, BotPlatform.RUBIKA, BotPlatform.DUAL),
+            features = listOf("حذف خودکار لینک و آیدی", "ضد رگبار پیام (Anti-Flood)", "سیستم ۳ اخطار و اخراج", "دستورات /lock و /unlock"),
+            configFields = listOf(
+                BotConfigField("BAD_WORDS", "کلمات ممنوعه (با کاما جدا کنید)", "تبلیغ,فحش,قمار", defaultValue = "تبلیغ,قمار"),
+                BotConfigField("WELCOME_GROUP", "متن خوش‌آمد عضو جدید گروه", "خوش آمدی! لطفاً قوانین گروه را رعایت کن و لینک نفرست.", defaultValue = "خوش آمدی! لطفاً قوانین گروه را رعایت کن و لینک نفرست.")
+            ),
+            isPopular = true
+        ),
+        BotTemplate(
+            id = "store_panel",
+            titleFa = "ربات فروشگاهی با پنل مدیریت کامل",
+            subtitleFa = "کاتالوگ محصول، سبد خرید و سفارشات",
+            descriptionFa = "فروشگاه کامل در تلگرام و روبیکا با پنل مدیریت ادمین (/admin)، افزودن محصول، سبد خرید، ثبت سفارش و پیگیری کد سفارش.",
+            category = BotCategory.COMMERCE,
+            supportedPlatforms = listOf(BotPlatform.TELEGRAM, BotPlatform.RUBIKA, BotPlatform.DUAL),
+            features = listOf("پنل مدیریت ادمین داخل ربات", "افزودن و حذف محصول در KV", "سبد خرید و ثبت نهایی", "ارسال سفارش برای ادمین"),
+            configFields = listOf(
+                BotConfigField("SHOP_NAME", "نام فروشگاه", "فروشگاه مارگو", defaultValue = "فروشگاه مارگو"),
+                BotConfigField("PAYMENT_INFO", "اطلاعات پرداخت یا شماره کارت", "شماره کارت جهت واریز پس از ثبت سفارش ارسال می‌شود.", defaultValue = "شماره کارت جهت واریز پس از ثبت سفارش ارسال می‌شود.", isMultiline = true)
+            ),
+            isPopular = true
+        ),
+        BotTemplate(
+            id = "support_ticket",
+            titleFa = "ربات پشتیبانی و تیکتینگ",
+            subtitleFa = "ثبت تیکت کاربران و پاسخ مستقیم ادمین",
+            descriptionFa = "پیام‌های کاربران با کد تیکت در KV ثبت و به ادمین فوروارد می‌شود. ادمین با دستور /reply مستقیماً به کاربر پاسخ می‌دهد.",
+            category = BotCategory.COMMERCE,
+            supportedPlatforms = listOf(BotPlatform.TELEGRAM, BotPlatform.RUBIKA, BotPlatform.DUAL),
+            features = listOf("تخصیص کد رهگیری تیکت", "پاسخ مستقیم ادمین به کاربر", "لیست تیکت‌های باز", "ذخیره کامل در KV"),
+            configFields = listOf(
+                BotConfigField("SUPPORT_HEADER", "عنوان بخش پشتیبانی", "پشتیبانی ۲۴ ساعته — پیام خود را ارسال کنید تا تیکت ثبت شود.", defaultValue = "پشتیبانی ۲۴ ساعته — پیام خود را ارسال کنید تا تیکت ثبت شود.")
+            )
+        ),
+        BotTemplate(
+            id = "currency_crypto",
+            titleFa = "ربات نمایش نرخ دلار، طلا و رمزارز",
+            subtitleFa = "قیمت لحظه‌ای ارزها و ماشین‌حساب تبدیل",
+            descriptionFa = "دریافت زنده نرخ دلار، یورو، درهم، بیت‌کوین، اتریوم، تون‌کوین و طلا از APIهای معتبر به همراه مبدل ارز (/calc).",
+            category = BotCategory.UTILITY,
+            supportedPlatforms = listOf(BotPlatform.TELEGRAM, BotPlatform.RUBIKA, BotPlatform.DUAL),
+            features = listOf("نرخ لحظه‌ای دلار و ارزهای جهانی", "قیمت زنده بیت‌کوین، TON و طلا", "ماشین‌حساب تبدیل ارز", "دکمه بروزرسانی آنی"),
+            configFields = listOf(
+                BotConfigField("TOMAN_USD_FALLBACK", "نرخ مرجع دلار به تومان (اختیاری)", "70000", defaultValue = "70000"),
+                BotConfigField("CUSTOM_RATE_API", "آدرس JSON نرخ دلخواه (اختیاری)", "", defaultValue = "")
+            ),
+            isPopular = true
+        ),
+        BotTemplate(
+            id = "file_uploader",
+            titleFa = "ربات آپلودر و اشتراک فایل",
+            subtitleFa = "ساخت لینک اختصاصی دانلود برای هر فایل",
+            descriptionFa = "ادمین فایل، ویدیو، عکس یا سند را برای ربات ارسال می‌کند و لینک اختصاصی دریافت می‌گیرد. کاربران با لینک یا کد، فایل را دانلود می‌کنند.",
+            category = BotCategory.UTILITY,
+            supportedPlatforms = listOf(BotPlatform.TELEGRAM, BotPlatform.RUBIKA, BotPlatform.DUAL),
+            features = listOf("ساخت کد و لینک دانلود اختصاصی", "شمارنده تعداد دانلودها", "پشتیبانی از عکس، ویدیو، موزیک و سند", "مدیریت و حذف فایل توسط ادمین"),
+            configFields = listOf(
+                BotConfigField("BOT_USERNAME_FOR_LINK", "آیدی ربات بدون @ (برای لینک تلگرام)", "my_uploader_bot", defaultValue = "")
+            )
+        ),
+        BotTemplate(
+            id = "temp_mail",
+            titleFa = "ربات ساخت ایمیل موقت واقعی",
+            subtitleFa = "ساخت آدرس ایمیل و دریافت صندوق ورودی",
+            descriptionFa = "متصل به سرویس واقعی Mail.tm؛ کاربران با یک کلیک ایمیل موقت واقعی می‌سازند و ایمیل‌های دریافتی را داخل ربات می‌خوانند.",
+            category = BotCategory.UTILITY,
+            supportedPlatforms = listOf(BotPlatform.TELEGRAM, BotPlatform.RUBIKA, BotPlatform.DUAL),
+            features = listOf("ایمیل واقعی با Mail.tm API", "مشاهده صندوق ورودی و متن ایمیل", "ساخت ایمیل جدید با یک کلیک", "ذخیره سشن کاربر در KV"),
+            configFields = emptyList()
+        ),
+        BotTemplate(
+            id = "music_finder",
+            titleFa = "ربات پیدا کردن آهنگ و پیش‌نمایش",
+            subtitleFa = "جستجوی نام آهنگ، خواننده و لینک",
+            descriptionFa = "با ارسال نام آهنگ یا خواننده (فارسی یا انگلیسی)، مشخصات کامل ترک، آلبوم، کاور و لینک پیش‌نمایش صوتی را پیدا می‌کند.",
+            category = BotCategory.UTILITY,
+            supportedPlatforms = listOf(BotPlatform.TELEGRAM, BotPlatform.RUBIKA, BotPlatform.DUAL),
+            features = listOf("جستجوی زنده در iTunes API", "نمایش نام خواننده، آلبوم و سال انتشار", "ارسال لینک پیش‌نمایش آهنگ", "پیشنهاد خودکار نتایج مشابه"),
+            configFields = emptyList()
+        ),
+        BotTemplate(
+            id = "media_info",
+            titleFa = "ربات تحلیل لینک یوتیوب و رسانه",
+            subtitleFa = "استخراج عنوان، کاور و مشخصات لینک",
+            descriptionFa = "لینک یوتیوب، ویمیو، ساندکلود یا وب را دریافت کرده و عنوان، سازنده، تصویر کاور و لینک‌های متادیتا را با OEmbed نمایش می‌دهد.",
+            category = BotCategory.UTILITY,
+            supportedPlatforms = listOf(BotPlatform.TELEGRAM, BotPlatform.RUBIKA, BotPlatform.DUAL),
+            features = listOf("استخراج اطلاعات لینک یوتیوب و ویمیو", "دریافت تصویر کاور با کیفیت", "قابلیت اتصال به سرور پردازش شخصی", "بدون خطا روی لینک‌های کوتاه"),
+            configFields = listOf(
+                BotConfigField("CUSTOM_MEDIA_API", "آدرس API پردازش لینک اختصاصی (اختیاری)", "https://...", defaultValue = "")
+            )
+        ),
+        BotTemplate(
+            id = "channel_broadcaster",
+            titleFa = "ربات پاسخ‌گوی خودکار و مدیر کانال",
+            subtitleFa = "پاسخ هوشمند کلیدواژه و ارسال همگانی",
+            descriptionFa = "تعریف پاسخ‌های خودکار برای کلمات کلیدی (/addrule)، ارسال همگانی پیام برای تمام کاربران ربات (/broadcast) و آمار بازدید.",
+            category = BotCategory.MODERATION,
+            supportedPlatforms = listOf(BotPlatform.TELEGRAM, BotPlatform.RUBIKA, BotPlatform.DUAL),
+            features = listOf("ثبت قانون کلیدواژه -> پاسخ خودکار", "ارسال همگانی (Broadcast) ادمین", "ثبت خودکار کاربران در KV", "مناسب مدیریت کانال و کسب‌وکار"),
+            configFields = listOf(
+                BotConfigField("TARGET_CHANNEL_ID", "آیدی کانال مقصد برای ارسال پست (اختیاری)", "@mychannel یا c0...", defaultValue = "")
+            )
+        ),
+        BotTemplate(
+            id = "entertainment_quiz",
+            titleFa = "ربات سرگرمی، فال حافظ و مسابقه",
+            subtitleFa = "فال حافظ واقعی، مسابقه ۴ گزینه‌ای و امتیاز",
+            descriptionFa = "مجموعه‌ای از فال حافظ با تفسیر، کوییز اطلاعات عمومی با دکمه‌های شیشه‌ای، جدول برترین‌ها در KV و جملات انگیزشی.",
+            category = BotCategory.SOCIAL,
+            supportedPlatforms = listOf(BotPlatform.TELEGRAM, BotPlatform.RUBIKA, BotPlatform.DUAL),
+            features = listOf("فال حافظ با غزل و تعبیر", "مسابقه ۴ گزینه‌ای با امتیاز KV", "جدول امتیازات برتر (/top)", "بازی جرات و حقیقت"),
+            configFields = emptyList()
+        ),
+        BotTemplate(
+            id = "force_join_referral",
+            titleFa = "ربات زیرمجموعه‌گیری و جوین اجباری",
+            subtitleFa = "بررسی عضویت کانال و لینک دعوت اختصاصی",
+            descriptionFa = "ساخت لینک دعوت اختصاصی برای هر کاربر، شمارش زیرمجموعه‌ها در KV، بررسی عضویت در کانال تلگرام و نمایش رتبه کاربران.",
+            category = BotCategory.COMMERCE,
+            supportedPlatforms = listOf(BotPlatform.TELEGRAM, BotPlatform.RUBIKA, BotPlatform.DUAL),
+            features = listOf("لینک دعوت اختصاصی هر کاربر", "بررسی عضویت کانال در تلگرام", "شمارش امتیاز دعوت و جدول رده‌بندی", "پنل آمار برای ادمین"),
+            configFields = listOf(
+                BotConfigField("REQUIRED_CHANNEL", "آیدی یا یوزرنیم کانال اجباری", "@mychannel", defaultValue = "")
+            )
+        ),
+        BotTemplate(
+            id = "custom_worker",
+            titleFa = "ربات اختصاصی کد جاوااسکریپت",
+            subtitleFa = "ویرایشگر کامل کد Cloudflare Worker",
+            descriptionFa = "قالب آماده و تمیز با آداپتور همزمان تلگرام و روبیکا + KV برای برنامه‌نویسان جهت پیاده‌سازی هر ایده سفارشی.",
+            category = BotCategory.AI,
+            supportedPlatforms = listOf(BotPlatform.TELEGRAM, BotPlatform.RUBIKA, BotPlatform.DUAL),
+            features = listOf("کد قابل ویرایش مستقیم در اپلیکیشن", "آداپتور آماده تلگرام و روبیکا", "دسترسی کامل به Cloudflare KV", "استقرار آنی روی workers.dev"),
+            configFields = listOf(
+                BotConfigField("CUSTOM_GREETING", "پیام پاسخ پیش‌فرض", "سلام! من ربات اختصاصی مارگو روی کلادفلر هستم.", defaultValue = "سلام! من ربات اختصاصی مارگو روی کلادفلر هستم.")
+            )
+        )
+    )
+
+    fun findById(id: String): BotTemplate {
+        return allTemplates.firstOrNull { it.id == id } ?: allTemplates.first()
+    }
+
+    fun generateWorkerScript(
+        templateId: String,
+        botName: String
+    ): String {
+        val header = WorkerRuntimeHeader.buildHeader(botName, templateId)
+        val handlerBody = when (templateId) {
+            "ai_assistant" -> aiAssistantHandler()
+            "anon_chat" -> anonChatHandler()
+            "group_guard" -> groupGuardHandler()
+            "store_panel" -> storePanelHandler()
+            "support_ticket" -> supportTicketHandler()
+            "currency_crypto" -> currencyCryptoHandler()
+            "file_uploader" -> fileUploaderHandler()
+            "temp_mail" -> tempMailHandler()
+            "music_finder" -> musicFinderHandler()
+            "media_info" -> mediaInfoHandler()
+            "channel_broadcaster" -> channelBroadcasterHandler()
+            "entertainment_quiz" -> entertainmentQuizHandler()
+            "force_join_referral" -> forceJoinReferralHandler()
+            else -> customWorkerHandler()
+        }
+        return "$header\n\n$handlerBody"
+    }
+
+    private fun aiAssistantHandler(): String = """
+async function handleBotEvent(ctx, env) {
+  const cfg = ctx.config;
+  const provider = (cfg.AI_PROVIDER || "cf").toLowerCase();
+  const model = cfg.AI_MODEL || "@cf/meta/llama-3.1-8b-instruct";
+  const systemPrompt = cfg.SYSTEM_PROMPT || "تو یک دستیار هوشمند فارسی‌زبان، دقیق و مودب هستی.";
+
+  if (ctx.buttonId === "clear_chat" || ctx.text === "/clear") {
+    await ctx.kvDel("ai_hist_" + ctx.userId);
+    await ctx.reply("🧹 حافظه مکالمه شما پاک شد! سوال جدیدتان را بپرسید.", [
+      [{ id: "help_ai", label: "راهنما ℹ️" }]
+    ]);
+    return;
+  }
+
+  if (ctx.text === "/start" || ctx.buttonId === "help_ai") {
+    await ctx.reply(
+      "🤖 سلام! من ربات هوش مصنوعی هستم.\nهر سوالی دارید بنویسید تا پاسخ دهم.\n\nدستور /clear حافظه گفتگو را پاک می‌کند.",
+      [[{ id: "clear_chat", label: "شروع گفتگوی جدید 🧹" }]]
+    );
+    return;
+  }
+
+  const prompt = ctx.text;
+  if (!prompt) return;
+
+  const history = await ctx.kvGet("ai_hist_" + ctx.userId, []);
+  const messages = [
+    { role: "system", content: systemPrompt },
+    ...history.slice(-8),
+    { role: "user", content: prompt }
+  ];
+
+  let answer = "";
+  if (provider === "gemini" && env.AI_API_KEY) {
+    const geminiModel = model.startsWith("@cf") ? "gemini-2.0-flash" : model;
+    const res = await fetch(
+      "https://generativelanguage.googleapis.com/v1beta/models/" + geminiModel + ":generateContent?key=" + env.AI_API_KEY,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: systemPrompt }] },
+          contents: messages.filter(m => m.role !== "system").map(m => ({
+            role: m.role === "assistant" ? "model" : "user",
+            parts: [{ text: m.content }]
+          }))
+        })
+      }
+    );
+    const data = await res.json();
+    answer = data?.candidates?.[0]?.content?.parts?.[0]?.text || ("خطا از Gemini: " + JSON.stringify(data?.error?.message || "نامشخص"));
+  } else if (provider === "openai" && env.AI_API_KEY) {
+    const oaiModel = model.startsWith("@cf") ? "gpt-4o-mini" : model;
+    const res = await fetch("https://api.openai.com/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": "Bearer " + env.AI_API_KEY
+      },
+      body: JSON.stringify({ model: oaiModel, messages })
+    });
+    const data = await res.json();
+    answer = data?.choices?.[0]?.message?.content || ("خطا از OpenAI: " + JSON.stringify(data?.error?.message || "نامشخص"));
+  } else if (env.AI) {
+    const aiOut = await env.AI.run(model, { messages });
+    answer = aiOut?.response || aiOut?.result?.response || JSON.stringify(aiOut);
+  } else {
+    answer = "⚠️ سرویس AI کلادفلر متصل نیست یا کلید AI_API_KEY تنظیم نشده است.";
+  }
+
+  const nextHistory = [...history.slice(-8), { role: "user", content: prompt }, { role: "assistant", content: answer }];
+  await ctx.kvPut("ai_hist_" + ctx.userId, nextHistory, 86400);
+  await ctx.reply(answer, [[{ id: "clear_chat", label: "پاک کردن حافظه 🧹" }]]);
+}
+""".trimIndent()
+
+    private fun anonChatHandler(): String = """
+async function handleBotEvent(ctx) {
+  const welcome = ctx.config.WELCOME_TEXT || "به ربات چت ناشناس خوش آمدی! برای پیدا کردن هم‌صحبت دکمه زیر را بزن.";
+  const mainButtons = [
+    [{ id: "anon_find", label: "جستجوی هم‌صحبت ناشناس 🔍" }],
+    [{ id: "anon_profile", label: "پروفایل من 👤" }, { id: "anon_stop", label: "قطع گفتگو ❌" }]
+  ];
+
+  const myPair = await ctx.kvGet("pair_" + ctx.userId, null);
+
+  if (ctx.text === "/start") {
+    await ctx.reply(welcome, mainButtons);
+    return;
+  }
+
+  if (ctx.buttonId === "anon_profile" || ctx.text === "/profile") {
+    const prof = await ctx.kvGet("prof_" + ctx.userId, { chats: 0 });
+    await ctx.reply(
+      "👤 پروفایل ناشناس شما:\n🆔 کد ناشناس: #" + ctx.userId.slice(-5) + "\n💬 تعداد گفتگوها: " + (prof.chats || 0) +
+      "\nوضعیت فعلی: " + (myPair ? "در حال گفتگو ✅" : "آزاد ⚪"),
+      mainButtons
+    );
+    return;
+  }
+
+  if (ctx.buttonId === "anon_stop" || ctx.text === "/stop") {
+    let queue = await ctx.kvGet("anon_queue", []);
+    queue = queue.filter(u => u.userId !== ctx.userId);
+    await ctx.kvPut("anon_queue", queue);
+    if (myPair) {
+      await ctx.kvDel("pair_" + ctx.userId);
+      await ctx.kvDel("pair_" + myPair.partnerId);
+      await ctx.sendTo(myPair.partnerChatId, "❌ مخاطب ناشناس گفتگو را پایان داد.", mainButtons);
+      await ctx.reply("✅ گفتگو با موفقیت پایان یافت.", mainButtons);
+    } else {
+      await ctx.reply("شما از صف انتظار خارج شدید.", mainButtons);
+    }
+    return;
+  }
+
+  if (ctx.buttonId === "anon_find" || ctx.buttonId === "anon_next" || ctx.text === "/find" || ctx.text === "/next") {
+    if (myPair) {
+      await ctx.kvDel("pair_" + ctx.userId);
+      await ctx.kvDel("pair_" + myPair.partnerId);
+      await ctx.sendTo(myPair.partnerChatId, "⏭️ مخاطب شما به گفتگوی جدید رفت.", mainButtons);
+    }
+
+    let queue = await ctx.kvGet("anon_queue", []);
+    queue = queue.filter(u => u.userId !== ctx.userId);
+
+    const candidate = queue.find(u => u.platform === ctx.platform) || queue[0];
+    if (candidate) {
+      queue = queue.filter(u => u.userId !== candidate.userId);
+      await ctx.kvPut("anon_queue", queue);
+      await ctx.kvPut("pair_" + ctx.userId, { partnerId: candidate.userId, partnerChatId: candidate.chatId });
+      await ctx.kvPut("pair_" + candidate.userId, { partnerId: ctx.userId, partnerChatId: ctx.chatId });
+
+      const p1 = await ctx.kvGet("prof_" + ctx.userId, { chats: 0 });
+      await ctx.kvPut("prof_" + ctx.userId, { chats: (p1.chats || 0) + 1 });
+      const p2 = await ctx.kvGet("prof_" + candidate.userId, { chats: 0 });
+      await ctx.kvPut("prof_" + candidate.userId, { chats: (p2.chats || 0) + 1 });
+
+      const chatControls = [[{ id: "anon_next", label: "نفر بعدی ⏭️" }, { id: "anon_stop", label: "قطع گفتگو ❌" }]];
+      await ctx.reply("✅ یک مخاطب ناشناس پیدا شد! سلام کن:", chatControls);
+      await ctx.sendTo(candidate.chatId, "✅ یک مخاطب ناشناس به شما متصل شد! سلام کن:", chatControls);
+    } else {
+      queue.push({ userId: ctx.userId, chatId: ctx.chatId, platform: ctx.platform, joinedAt: Date.now() });
+      await ctx.kvPut("anon_queue", queue);
+      await ctx.reply("⏳ در حال جستجوی مخاطب ناشناس... لطفاً منتظر بمانید.", [[{ id: "anon_stop", label: "لغو جستجو ❌" }]]);
+    }
+    return;
+  }
+
+  if (myPair) {
+    if (ctx.fileId) {
+      await sendFileToPlatform(ctx.env, ctx.platform, myPair.partnerChatId, ctx.fileId, ctx.fileType, ctx.text || "📎 فایل ناشناس");
+    } else if (ctx.text) {
+      await ctx.sendTo(myPair.partnerChatId, "💬 مخاطب: " + ctx.text);
+    }
+  } else {
+    await ctx.reply("در حال حاضر به کسی متصل نیستید. برای شروع چت روی دکمه زیر بزنید:", mainButtons);
+  }
+}
+""".trimIndent()
+
+    private fun groupGuardHandler(): String = """
+async function handleBotEvent(ctx) {
+  const settingsKey = "guard_cfg_" + ctx.chatId;
+  const settings = await ctx.kvGet(settingsKey, { lockLink: true, lockFlood: true, deletedCount: 0 });
+  const badWords = String(ctx.config.BAD_WORDS || "").split(",").map(s => s.trim()).filter(Boolean);
+
+  if (ctx.isNewMember) {
+    const welcome = ctx.config.WELCOME_GROUP || "خوش آمدی! لطفاً قوانین گروه را رعایت کن.";
+    await ctx.reply("👋 " + welcome);
+    return;
+  }
+
+  if (!ctx.isGroup && (ctx.text === "/start" || ctx.buttonId === "guard_help")) {
+    await ctx.reply(
+      "🛡️ ربات ضد تبلیغات و مدیریت گروه فعال است!\n\nکافیست ربات را به گروه تلگرام یا روبیکا اضافه و ادمین کنید.\n\nدستورات ادمین در گروه:\n/lock link — قفل لینک و آیدی\n/unlock link — باز کردن لینک\n/lock flood — قفل رگبار پیام\n/stats — آمار پاک‌سازی گروه"
+    );
+    return;
+  }
+
+  if (ctx.text === "/stats" || ctx.buttonId === "guard_stats") {
+    await ctx.reply(
+      "📊 آمار محافظت گروه:\n🔗 قفل لینک: " + (settings.lockLink ? "فعال ✅" : "غیرفعال ❌") +
+      "\n🌊 ضدرگبار پیام: " + (settings.lockFlood ? "فعال ✅" : "غیرفعال ❌") +
+      "\n🗑️ پیام‌های تبلیغاتی حذف‌شده: " + (settings.deletedCount || 0)
+    );
+    return;
+  }
+
+  if (ctx.isAdmin() || ctx.text.startsWith("/lock") || ctx.text.startsWith("/unlock")) {
+    if (ctx.text === "/lock link") {
+      settings.lockLink = true;
+      await ctx.kvPut(settingsKey, settings);
+      await ctx.reply("🔒 قفل ارسال لینک و آیدی در گروه فعال شد.");
+      return;
+    }
+    if (ctx.text === "/unlock link") {
+      settings.lockLink = false;
+      await ctx.kvPut(settingsKey, settings);
+      await ctx.reply("🔓 قفل لینک غیرفعال شد.");
+      return;
+    }
+    if (ctx.text === "/lock flood") {
+      settings.lockFlood = true;
+      await ctx.kvPut(settingsKey, settings);
+      await ctx.reply("🔒 قفل ضدرگبار پیام فعال شد.");
+      return;
+    }
+    if (ctx.text === "/unlock flood") {
+      settings.lockFlood = false;
+      await ctx.kvPut(settingsKey, settings);
+      await ctx.reply("🔓 قفل ضدرگبار غیرفعال شد.");
+      return;
+    }
+  }
+
+  if (!ctx.isGroup || ctx.isAdmin()) return;
+
+  const textLower = (ctx.text || "").toLowerCase();
+  const hasLink = /(https?:\/\/|www\.|t\.me\/|telegram\.me\/|rubika\.ir\/|@[a-z0-9_]{3,})/i.test(textLower);
+  const hasBadWord = badWords.some(w => w.length > 1 && textLower.includes(w.toLowerCase()));
+
+  let isFlood = false;
+  if (settings.lockFlood) {
+    const floodKey = "flood_" + ctx.chatId + "_" + ctx.userId;
+    const f = await ctx.kvGet(floodKey, { count: 0, ts: Date.now() });
+    const now = Date.now();
+    const nextCount = (now - f.ts < 8000) ? f.count + 1 : 1;
+    await ctx.kvPut(floodKey, { count: nextCount, ts: now }, 60);
+    if (nextCount >= 5) isFlood = true;
+  }
+
+  if ((settings.lockLink && hasLink) || hasBadWord || isFlood) {
+    await ctx.deleteMsg();
+    settings.deletedCount = (settings.deletedCount || 0) + 1;
+    await ctx.kvPut(settingsKey, settings);
+
+    const warnKey = "warn_" + ctx.chatId + "_" + ctx.userId;
+    const warns = (await ctx.kvGet(warnKey, 0)) + 1;
+    await ctx.kvPut(warnKey, warns, 86400);
+
+    if (warns >= 3) {
+      await ctx.banUser(ctx.userId);
+      await ctx.reply("⛔ کاربر به دلیل دریافت ۳ اخطار (تبلیغ/اسپم) از گروه اخراج شد.");
+    } else {
+      const reason = isFlood ? "ارسال پیام رگباری" : hasBadWord ? "استفاده از کلمه ممنوعه" : "ارسال لینک/تبلیغ";
+      await ctx.reply("⚠️ پیام حذف شد (" + reason + "). اخطار " + warns + " از ۳");
+    }
+  }
+}
+""".trimIndent()
+
+    private fun storePanelHandler(): String = """
+async function handleBotEvent(ctx) {
+  const shopName = ctx.config.SHOP_NAME || "فروشگاه مارگو";
+  const paymentInfo = ctx.config.PAYMENT_INFO || "پس از ثبت سفارش با شما هماهنگ می‌شود.";
+  const products = await ctx.kvGet("store_products", [
+    { id: "p1", name: "پکیج ویژه ربات‌سازی", price: "250000", desc: "سورس و راه‌اندازی کامل" },
+    { id: "p2", name: "اشتراک VIP ماهانه", price: "150000", desc: "پشتیبانی اختصاصی" }
+  ]);
+  const cartKey = "cart_" + ctx.userId;
+  const cart = await ctx.kvGet(cartKey, []);
+
+  const userMenu = [
+    [{ id: "shop_list", label: "مشاهده محصولات 🛍️" }, { id: "shop_cart", label: "سبد خرید 🛒 (" + cart.length + ")" }],
+    [{ id: "shop_orders", label: "سفارش‌های من 📦" }]
+  ];
+  if (ctx.isAdmin()) {
+    userMenu.push([{ id: "admin_panel", label: "پنل مدیریت فروشگاه ⚙️" }]);
+  }
+
+  if (ctx.text === "/start" || ctx.buttonId === "shop_home") {
+    await ctx.reply("🏪 به " + shopName + " خوش آمدید!\nاز منوی زیر خرید خود را شروع کنید:", userMenu);
+    return;
+  }
+
+  if (ctx.buttonId === "shop_list" || ctx.text === "/products") {
+    if (products.length === 0) {
+      await ctx.reply("هنوز محصولی ثبت نشده است.", userMenu);
+      return;
+    }
+    const rows = products.map(p => [{ id: "add_" + p.id, label: "➕ " + p.name + " (" + p.price + " ت)" }]);
+    rows.push([{ id: "shop_cart", label: "تکمیل خرید 🛒" }, { id: "shop_home", label: "بازگشت 🔙" }]);
+    const listText = products.map((p, i) => (i + 1) + ". " + p.name + "\n💰 قیمت: " + p.price + " تومان\n📝 " + (p.desc || "")).join("\n\n");
+    await ctx.reply("🛍️ لیست محصولات:\n\n" + listText, rows);
+    return;
+  }
+
+  if (ctx.buttonId.startsWith("add_")) {
+    const pid = ctx.buttonId.replace("add_", "");
+    const item = products.find(p => p.id === pid);
+    if (!item) {
+      await ctx.reply("محصول یافت نشد.", userMenu);
+      return;
+    }
+    cart.push(item);
+    await ctx.kvPut(cartKey, cart);
+    await ctx.reply("✅ «" + item.name + "» به سبد خرید اضافه شد.", [
+      [{ id: "shop_cart", label: "مشاهده سبد و ثبت سفارش 🛒 (" + cart.length + ")" }],
+      [{ id: "shop_list", label: "ادامه خرید 🛍️" }]
+    ]);
+    return;
+  }
+
+  if (ctx.buttonId === "shop_cart" || ctx.text === "/cart") {
+    if (cart.length === 0) {
+      await ctx.reply("🛒 سبد خرید شما خالی است.", userMenu);
+      return;
+    }
+    const total = cart.reduce((acc, it) => acc + (Number(it.price) || 0), 0);
+    const summary = cart.map((it, idx) => (idx + 1) + ". " + it.name + " — " + it.price + " تومان").join("\n");
+    await ctx.reply(
+      "🛒 سبد خرید شما:\n\n" + summary + "\n\n💳 جمع کل: " + total + " تومان",
+      [
+        [{ id: "shop_checkout", label: "ثبت نهایی سفارش ✅" }],
+        [{ id: "shop_clear_cart", label: "خالی کردن سبد 🗑️" }, { id: "shop_home", label: "منو 🔙" }]
+      ]
+    );
+    return;
+  }
+
+  if (ctx.buttonId === "shop_clear_cart") {
+    await ctx.kvDel(cartKey);
+    await ctx.reply("🗑️ سبد خرید خالی شد.", userMenu);
+    return;
+  }
+
+  if (ctx.buttonId === "shop_checkout") {
+    if (cart.length === 0) {
+      await ctx.reply("سبد خرید خالی است.", userMenu);
+      return;
+    }
+    const orderId = "ORD-" + Math.floor(100000 + Math.random() * 900000);
+    const total = cart.reduce((acc, it) => acc + (Number(it.price) || 0), 0);
+    const order = {
+      id: orderId,
+      userId: ctx.userId,
+      chatId: ctx.chatId,
+      platform: ctx.platform,
+      items: cart,
+      total,
+      status: "در انتظار بررسی",
+      createdAt: new Date().toISOString()
+    };
+    const orders = await ctx.kvGet("store_orders", []);
+    orders.unshift(order);
+    await ctx.kvPut("store_orders", orders.slice(0, 100));
+    await ctx.kvDel(cartKey);
+
+    await ctx.reply(
+      "🎉 سفارش شما با کد پیگیری " + orderId + " ثبت شد!\n💰 مبلغ: " + total + " تومان\n\n" + paymentInfo,
+      userMenu
+    );
+    if (ctx.env.ADMIN_CHAT_ID) {
+      await ctx.sendTo(
+        ctx.env.ADMIN_CHAT_ID,
+        "🔔 سفارش جدید ثبت شد!\nکد: " + orderId + "\nمشتری: " + ctx.userId + " (" + ctx.platform + ")\nمبلغ: " + total + " تومان\nاقلام: " + cart.map(c => c.name).join("، ")
+      );
+    }
+    return;
+  }
+
+  if (ctx.buttonId === "shop_orders") {
+    const orders = (await ctx.kvGet("store_orders", [])).filter(o => o.userId === ctx.userId);
+    if (orders.length === 0) {
+      await ctx.reply("شما هنوز سفارشی ثبت نکرده‌اید.", userMenu);
+      return;
+    }
+    const text = orders.slice(0, 5).map(o => "📦 " + o.id + " | " + o.total + " ت | " + o.status).join("\n");
+    await ctx.reply("سفارش‌های اخیر شما:\n\n" + text, userMenu);
+    return;
+  }
+
+  if ((ctx.buttonId === "admin_panel" || ctx.text === "/admin") && ctx.isAdmin()) {
+    const orders = await ctx.kvGet("store_orders", []);
+    await ctx.reply(
+      "⚙️ پنل مدیریت فروشگاه " + shopName + "\n📦 تعداد کل سفارش‌ها: " + orders.length + "\n🛍️ تعداد محصولات: " + products.length +
+      "\n\nدستورات سریع:\n• افزودن محصول:\n/addproduct نام محصول | 180000 | توضیحات\n• حذف محصول:\n/delproduct شناسه\n• تغییر وضعیت سفارش:\n/setorder ORD-123456 ارسال شد",
+      [
+        [{ id: "admin_orders", label: "آخرین سفارش‌ها 📋" }],
+        [{ id: "shop_home", label: "خروج به فروشگاه 🔙" }]
+      ]
+    );
+    return;
+  }
+
+  if (ctx.buttonId === "admin_orders" && ctx.isAdmin()) {
+    const orders = await ctx.kvGet("store_orders", []);
+    const txt = orders.length === 0 ? "سفارشی نیست." : orders.slice(0, 8).map(o => "🔹 " + o.id + " | " + o.total + " ت | " + o.status + " | کاربر: " + o.userId).join("\n");
+    await ctx.reply("📋 لیست آخرین سفارش‌ها:\n\n" + txt, [[{ id: "admin_panel", label: "بازگشت به پنل ⚙️" }]]);
+    return;
+  }
+
+  if (ctx.text.startsWith("/addproduct ") && ctx.isAdmin()) {
+    const parts = ctx.text.replace("/addproduct ", "").split("|").map(s => s.trim());
+    if (parts.length < 2) {
+      await ctx.reply("فرمت صحیح:\n/addproduct نام محصول | قیمت | توضیحات");
+      return;
+    }
+    const newProd = { id: "p" + Date.now().toString().slice(-5), name: parts[0], price: parts[1], desc: parts[2] || "" };
+    products.push(newProd);
+    await ctx.kvPut("store_products", products);
+    await ctx.reply("✅ محصول «" + newProd.name + "» با شناسه " + newProd.id + " اضافه شد.");
+    return;
+  }
+
+  if (ctx.text.startsWith("/delproduct ") && ctx.isAdmin()) {
+    const pid = ctx.text.replace("/delproduct ", "").trim();
+    const next = products.filter(p => p.id !== pid);
+    await ctx.kvPut("store_products", next);
+    await ctx.reply("🗑️ محصول با شناسه " + pid + " حذف شد.");
+    return;
+  }
+
+  if (ctx.text.startsWith("/setorder ") && ctx.isAdmin()) {
+    const tokens = ctx.text.replace("/setorder ", "").trim().split(" ");
+    const oid = tokens[0];
+    const newStatus = tokens.slice(1).join(" ") || "تایید شد";
+    const orders = await ctx.kvGet("store_orders", []);
+    const target = orders.find(o => o.id === oid);
+    if (!target) {
+      await ctx.reply("سفارش یافت نشد.");
+      return;
+    }
+    target.status = newStatus;
+    await ctx.kvPut("store_orders", orders);
+    await ctx.reply("✅ وضعیت سفارش " + oid + " به «" + newStatus + "» تغییر یافت.");
+    await ctx.sendTo(target.chatId, "🔔 وضعیت سفارش " + oid + " بروزرسانی شد: " + newStatus);
+    return;
+  }
+
+  await ctx.reply("از منوی زیر انتخاب کنید:", userMenu);
+}
+""".trimIndent()
+
+    private fun supportTicketHandler(): String = """
+async function handleBotEvent(ctx) {
+  const header = ctx.config.SUPPORT_HEADER || "سلام! پیام یا سوال خود را بفرستید تا تیکت پشتیبانی ثبت شود.";
+
+  if (ctx.text === "/start" || ctx.buttonId === "sup_home") {
+    const buttons = [[{ id: "sup_my", label: "تیکت‌های من 🎫" }]];
+    if (ctx.isAdmin()) buttons.push([{ id: "sup_admin_list", label: "مدیریت تیکت‌های باز 📋" }]);
+    await ctx.reply("🎧 " + header, buttons);
+    return;
+  }
+
+  if (ctx.buttonId === "sup_my") {
+    const all = await ctx.kvGet("tickets_list", []);
+    const mine = all.filter(t => t.userId === ctx.userId).slice(0, 6);
+    if (mine.length === 0) {
+      await ctx.reply("شما تیکتی ثبت نکرده‌اید.");
+      return;
+    }
+    await ctx.reply(mine.map(t => "🎫 #" + t.id + " [" + t.status + "]\n" + t.message).join("\n\n"));
+    return;
+  }
+
+  if ((ctx.buttonId === "sup_admin_list" || ctx.text === "/tickets") && ctx.isAdmin()) {
+    const all = await ctx.kvGet("tickets_list", []);
+    const open = all.filter(t => t.status === "باز").slice(0, 10);
+    if (open.length === 0) {
+      await ctx.reply("✅ هیچ تیکت بازی وجود ندارد.");
+      return;
+    }
+    const text = open.map(t => "🎫 #" + t.id + " (" + t.platform + ")\nپیام: " + t.message + "\nپاسخ سریع: /reply " + t.id + " متن پاسخ").join("\n\n");
+    await ctx.reply(text);
+    return;
+  }
+
+  if (ctx.text.startsWith("/reply ") && ctx.isAdmin()) {
+    const rest = ctx.text.replace("/reply ", "").trim();
+    const spaceIdx = rest.indexOf(" ");
+    if (spaceIdx <= 0) {
+      await ctx.reply("فرمت صحیح:\n/reply کد_تیکت متن_پاسخ");
+      return;
+    }
+    const tid = rest.slice(0, spaceIdx).replace("#", "").trim();
+    const replyMsg = rest.slice(spaceIdx + 1).trim();
+    const all = await ctx.kvGet("tickets_list", []);
+    const ticket = all.find(t => t.id === tid);
+    if (!ticket) {
+      await ctx.reply("تیکت #" + tid + " یافت نشد.");
+      return;
+    }
+    ticket.status = "پاسخ داده شد";
+    await ctx.kvPut("tickets_list", all);
+    await ctx.sendTo(ticket.chatId, "📩 پاسخ پشتیبانی برای تیکت #" + tid + ":\n\n" + replyMsg);
+    await ctx.reply("✅ پاسخ برای کاربر تیکت #" + tid + " ارسال شد.");
+    return;
+  }
+
+  if (ctx.text) {
+    const tid = Math.floor(10000 + Math.random() * 90000).toString();
+    const all = await ctx.kvGet("tickets_list", []);
+    all.unshift({
+      id: tid,
+      userId: ctx.userId,
+      chatId: ctx.chatId,
+      platform: ctx.platform,
+      message: ctx.text,
+      status: "باز",
+      createdAt: new Date().toISOString()
+    });
+    await ctx.kvPut("tickets_list", all.slice(0, 100));
+    await ctx.reply("✅ تیکت شما با کد #" + tid + " ثبت شد. به زودی پاسخ داده می‌شود.");
+    if (ctx.env.ADMIN_CHAT_ID) {
+      await ctx.sendTo(
+        ctx.env.ADMIN_CHAT_ID,
+        "🆕 تیکت جدید #" + tid + "\nپلتفرم: " + ctx.platform + "\nکاربر: " + ctx.userId + "\nمتن:\n" + ctx.text + "\n\nبرای پاسخ بنویسید:\n/reply " + tid + " متن پاسخ"
+      );
+    }
+  }
+}
+""".trimIndent()
+
+    private fun currencyCryptoHandler(): String = """
+async function fetchRates(cfg) {
+  const usdToman = Number(cfg.TOMAN_USD_FALLBACK || 70000);
+  const [fxRes, cgRes] = await Promise.all([
+    fetch("https://open.er-api.com/v6/latest/USD").then(r => r.json()).catch(() => null),
+    fetch("https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum,the-open-network,tether,pax-gold&vs_currencies=usd").then(r => r.json()).catch(() => null)
+  ]);
+
+  let customNotice = "";
+  if (cfg.CUSTOM_RATE_API && cfg.CUSTOM_RATE_API.startsWith("http")) {
+    const customData = await fetch(cfg.CUSTOM_RATE_API).then(r => r.json()).catch(() => null);
+    if (customData) customNotice = "\n🔌 منبع اختصاصی متصل است";
+  }
+
+  const rates = fxRes?.rates || {};
+  const eurPerUsd = rates.EUR || 0.92;
+  const gbpPerUsd = rates.GBP || 0.78;
+  const aedPerUsd = rates.AED || 3.6725;
+  const tryPerUsd = rates.TRY || 34.5;
+
+  const btc = cgRes?.bitcoin?.usd || 0;
+  const eth = cgRes?.ethereum?.usd || 0;
+  const ton = cgRes?.["the-open-network"]?.usd || 0;
+  const goldOz = cgRes?.["pax-gold"]?.usd || 0;
+
+  return { usdToman, eurPerUsd, gbpPerUsd, aedPerUsd, tryPerUsd, btc, eth, ton, goldOz, customNotice };
+}
+
+async function handleBotEvent(ctx) {
+  const buttons = [
+    [{ id: "rate_refresh", label: "بروزرسانی نرخ لحظه‌ای 🔄" }],
+    [{ id: "rate_calc_help", label: "راهنمای تبدیل ارز 🧮" }]
+  ];
+
+  if (ctx.buttonId === "rate_calc_help") {
+    await ctx.reply("🧮 برای محاسبه قیمت به تومان بنویسید:\n/calc 100\nیا مثلاً:\n/calc 0.5 BTC", buttons);
+    return;
+  }
+
+  const r = await fetchRates(ctx.config);
+
+  if (ctx.text.startsWith("/calc ")) {
+    const parts = ctx.text.replace("/calc ", "").trim().split(" ");
+    const amount = Number(parts[0]) || 1;
+    const unit = (parts[1] || "USD").toUpperCase();
+    let usdValue = amount;
+    if (unit === "BTC" && r.btc) usdValue = amount * r.btc;
+    else if (unit === "ETH" && r.eth) usdValue = amount * r.eth;
+    else if (unit === "TON" && r.ton) usdValue = amount * r.ton;
+    else if (unit === "EUR") usdValue = amount / r.eurPerUsd;
+    const toman = Math.round(usdValue * r.usdToman).toLocaleString("en-US");
+    await ctx.reply("🧮 نتیجه تبدیل " + amount + " " + unit + ":\n💵 معادل دلاری: $" + usdValue.toFixed(2) + "\n🇮🇷 معادل تومانی: " + toman + " تومان", buttons);
+    return;
+  }
+
+  const msg =
+    "💱 نرخ لحظه‌ای ارز، طلا و رمزارز:\n" +
+    "━━━━━━━━━━━━━━━\n" +
+    "🇺🇸 دلار (نرخ مرجع): " + r.usdToman.toLocaleString("en-US") + " تومان\n" +
+    "🇪🇺 یورو: " + Math.round((1 / r.eurPerUsd) * r.usdToman).toLocaleString("en-US") + " تومان (1 USD = " + r.eurPerUsd.toFixed(3) + " EUR)\n" +
+    "🇦🇪 درهم امارات: " + Math.round((1 / r.aedPerUsd) * r.usdToman).toLocaleString("en-US") + " تومان\n" +
+    "🇬🇧 پوند انگلیس: " + Math.round((1 / r.gbpPerUsd) * r.usdToman).toLocaleString("en-US") + " تومان\n" +
+    "🇹🇷 لیر ترکیه: " + Math.round((1 / r.tryPerUsd) * r.usdToman).toLocaleString("en-US") + " تومان\n" +
+    "━━━━━━━━━━━━━━━\n" +
+    "₿ بیت‌کوین (BTC): $" + (r.btc ? r.btc.toLocaleString("en-US") : "نامشخص") + "\n" +
+    "Ξ اتریوم (ETH): $" + (r.eth ? r.eth.toLocaleString("en-US") : "نامشخص") + "\n" +
+    "💎 تون‌کوین (TON): $" + (r.ton ? r.ton.toFixed(2) : "نامشخص") + "\n" +
+    "🪙 انس طلا (PAXG): $" + (r.goldOz ? r.goldOz.toLocaleString("en-US") : "نامشخص") + r.customNotice + "\n\n" +
+    "🕒 بروزرسانی: " + new Date().toLocaleTimeString("en-GB", { timeZone: "Asia/Tehran" }) + " (تهران)";
+
+  await ctx.reply(msg, buttons);
+}
+""".trimIndent()
+
+    private fun fileUploaderHandler(): String = """
+async function handleBotEvent(ctx) {
+  const botUser = String(ctx.config.BOT_USERNAME_FOR_LINK || "").replace("@", "").trim();
+
+  if (ctx.text.startsWith("/start file_")) {
+    const code = ctx.text.replace("/start file_", "").trim();
+    const record = await ctx.kvGet("file_" + code, null);
+    if (!record) {
+      await ctx.reply("❌ فایل مورد نظر یافت نشد یا حذف شده است.");
+      return;
+    }
+    record.downloads = (record.downloads || 0) + 1;
+    await ctx.kvPut("file_" + code, record);
+    await ctx.sendFile(record.fileId, record.fileType, "📁 " + (record.name || "فایل") + "\n⬇️ تعداد دریافت: " + record.downloads);
+    return;
+  }
+
+  if (ctx.text.startsWith("/get ")) {
+    const code = ctx.text.replace("/get ", "").trim();
+    const record = await ctx.kvGet("file_" + code, null);
+    if (!record) {
+      await ctx.reply("❌ فایلی با کد " + code + " پیدا نشد.");
+      return;
+    }
+    record.downloads = (record.downloads || 0) + 1;
+    await ctx.kvPut("file_" + code, record);
+    await ctx.sendFile(record.fileId, record.fileType, "📁 " + (record.name || "فایل") + "\n⬇️ تعداد دریافت: " + record.downloads);
+    return;
+  }
+
+  if (ctx.fileId && (ctx.isAdmin() || !ctx.env.ADMIN_CHAT_ID)) {
+    const code = Math.random().toString(36).substring(2, 8).toUpperCase();
+    await ctx.kvPut("file_" + code, {
+      fileId: ctx.fileId,
+      fileType: ctx.fileType || "document",
+      name: ctx.fileName || "فایل آپلودی",
+      downloads: 0,
+      uploadedAt: Date.now()
+    });
+    const tgLink = botUser ? "\n🔗 لینک تلگرام:\nhttps://t.me/" + botUser + "?start=file_" + code : "";
+    await ctx.reply("✅ فایل ذخیره شد!\n🔑 کد دریافت فایل: " + code + "\nدستور دریافت: /get " + code + tgLink);
+    return;
+  }
+
+  if (ctx.text.startsWith("/delfile ") && ctx.isAdmin()) {
+    const code = ctx.text.replace("/delfile ", "").trim();
+    await ctx.kvDel("file_" + code);
+    await ctx.reply("🗑️ فایل " + code + " حذف شد.");
+    return;
+  }
+
+  await ctx.reply(
+    "📤 ربات آپلودر و اشتراک فایل\n" +
+    "• ادمین کافیست هر فایل، عکس یا ویدیویی بفرستد تا لینک/کد دانلود بسازد.\n" +
+    "• برای دریافت فایل دستور زیر را بفرستید:\n/get CODE"
+  );
+}
+""".trimIndent()
+
+    private fun tempMailHandler(): String = """
+async function createMailTmAccount() {
+  const domRes = await fetch("https://api.mail.tm/domains");
+  const domData = await domRes.json();
+  const domain = domData?.["hydra:member"]?.[0]?.domain;
+  if (!domain) throw new Error("دامنه ایمیل در دسترس نیست");
+
+  const rand = Math.random().toString(36).substring(2, 10);
+  const address = "margo_" + rand + "@" + domain;
+  const password = "Mg!" + rand + "99";
+
+  const accRes = await fetch("https://api.mail.tm/accounts", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ address, password })
+  });
+  if (!accRes.ok) throw new Error("ساخت حساب ایمیل ناموفق بود");
+
+  const tokRes = await fetch("https://api.mail.tm/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ address, password })
+  });
+  const tokData = await tokRes.json();
+  return { address, token: tokData.token };
+}
+
+async function handleBotEvent(ctx) {
+  const buttons = [
+    [{ id: "mail_new", label: "ساخت ایمیل موقت جدید 📧" }],
+    [{ id: "mail_inbox", label: "بررسی صندوق ورودی 📥" }]
+  ];
+
+  if (ctx.buttonId === "mail_new" || ctx.text === "/newmail") {
+    const acc = await createMailTmAccount();
+    await ctx.kvPut("mail_" + ctx.userId, acc, 86400);
+    await ctx.reply("✅ ایمیل موقت واقعی شما ساخته شد:\n\n" + acc.address + "\n\nبرای دیدن پیام‌های دریافتی روی «بررسی صندوق ورودی» بزنید.", buttons);
+    return;
+  }
+
+  if (ctx.buttonId === "mail_inbox" || ctx.text === "/inbox") {
+    const acc = await ctx.kvGet("mail_" + ctx.userId, null);
+    if (!acc || !acc.token) {
+      await ctx.reply("ابتدا یک ایمیل موقت بسازید:", buttons);
+      return;
+    }
+    const msgRes = await fetch("https://api.mail.tm/messages", {
+      headers: { "Authorization": "Bearer " + acc.token }
+    });
+    const msgData = await msgRes.json();
+    const list = msgData?.["hydra:member"] || [];
+    if (list.length === 0) {
+      await ctx.reply("📭 صندوق ورودی (" + acc.address + ") هنوز خالی است.", buttons);
+      return;
+    }
+    const first = list[0];
+    const detail = await fetch("https://api.mail.tm/messages/" + first.id, {
+      headers: { "Authorization": "Bearer " + acc.token }
+    }).then(r => r.json()).catch(() => first);
+
+    const preview = list.slice(0, 4).map((m, i) => (i + 1) + ". از: " + (m.from?.address || "نامشخص") + "\nموضوع: " + (m.subject || "(بدون عنوان)")).join("\n\n");
+    const bodyText = (detail.text || "").slice(0, 1200);
+    await ctx.reply(
+      "📬 صندوق ایمیل: " + acc.address + "\n\n" + preview + "\n\n📄 متن آخرین ایمیل:\n" + (bodyText || "(محتوای متنی ندارد)"),
+      buttons
+    );
+    return;
+  }
+
+  const existing = await ctx.kvGet("mail_" + ctx.userId, null);
+  const currentInfo = existing ? ("\n\nایمیل فعلی شما:\n" + existing.address) : "";
+  await ctx.reply("📧 ربات ایمیل موقت واقعی (Mail.tm)" + currentInfo, buttons);
+}
+""".trimIndent()
+
+    private fun musicFinderHandler(): String = """
+async function handleBotEvent(ctx) {
+  if (ctx.text === "/start") {
+    await ctx.reply("🎵 به ربات موزیک‌یاب خوش آمدید!\nنام آهنگ یا خواننده (فارسی یا انگلیسی) را ارسال کنید تا مشخصات و پیش‌نمایش آن را پیدا کنم.");
+    return;
+  }
+
+  const query = ctx.text.replace(/^\/music\s*/i, "").trim();
+  if (!query) return;
+
+  const url = "https://itunes.apple.com/search?term=" + encodeURIComponent(query) + "&media=music&limit=5";
+  const res = await fetch(url);
+  const data = await res.json().catch(() => ({ results: [] }));
+  const items = data.results || [];
+
+  if (items.length === 0) {
+    await ctx.reply("😕 نتیجه‌ای برای «" + query + "» پیدا نشد. نام خواننده یا ترک را دقیق‌تر بنویسید.");
+    return;
+  }
+
+  const text = items.map((t, i) =>
+    (i + 1) + ". 🎶 " + (t.trackName || "Unknown") +
+    "\n👤 خواننده: " + (t.artistName || "Unknown") +
+    "\n💿 آلبوم: " + (t.collectionName || "-") +
+    (t.previewUrl ? ("\n🎧 پیش‌نمایش صوتی:\n" + t.previewUrl) : "")
+  ).join("\n\n");
+
+  const buttons = items[0]?.trackViewUrl
+    ? [[{ id: "open_track", label: "مشاهده در Apple Music 🔗", url: items[0].trackViewUrl }]]
+    : [];
+  await ctx.reply("🎧 نتایج جستجو برای «" + query + "»:\n\n" + text, buttons);
+}
+""".trimIndent()
+
+    private fun mediaInfoHandler(): String = """
+async function handleBotEvent(ctx) {
+  if (ctx.text === "/start") {
+    await ctx.reply("🎬 ربات تحلیل و اطلاعات لینک رسانه\nلینک یوتیوب، ویمیو، ساندکلود یا هر صفحه وب را ارسال کنید تا عنوان، نویسنده، کاور و اطلاعات آن استخراج شود.");
+    return;
+  }
+
+  const match = (ctx.text || "").match(/https?:\/\/[^\s]+/i);
+  if (!match) {
+    await ctx.reply("لطفاً یک لینک معتبر (شروع شده با https://) ارسال کنید.");
+    return;
+  }
+  const targetUrl = match[0];
+
+  const oembedRes = await fetch("https://noembed.com/embed?url=" + encodeURIComponent(targetUrl));
+  const data = await oembedRes.json().catch(() => ({}));
+
+  if (ctx.config.CUSTOM_MEDIA_API && ctx.config.CUSTOM_MEDIA_API.startsWith("http")) {
+    const custom = await fetch(ctx.config.CUSTOM_MEDIA_API, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url: targetUrl })
+    }).then(r => r.json()).catch(() => null);
+    if (custom && custom.url) {
+      await ctx.reply("🎬 " + (data.title || "رسانه آماده است") + "\n🔗 لینک پردازش‌شده:\n" + custom.url);
+      return;
+    }
+  }
+
+  if (data.title) {
+    const summary =
+      "🎬 اطلاعات لینک شناسایی‌شده:\n" +
+      "📌 عنوان: " + data.title + "\n" +
+      (data.author_name ? ("👤 سازنده: " + data.author_name + "\n") : "") +
+      (data.provider_name ? ("🌐 پلتفرم: " + data.provider_name + "\n") : "") +
+      (data.thumbnail_url ? ("🖼️ تصویر کاور:\n" + data.thumbnail_url + "\n") : "");
+    await ctx.reply(summary, [[{ id: "open_src", label: "باز کردن لینک اصلی 🔗", url: targetUrl }]]);
+  } else {
+    await ctx.reply("⚠️ متادیتای OEmbed برای این لینک در دسترس نبود. در صورت نیاز می‌توانید آدرس API اختصاصی خود را در تنظیمات ربات ثبت کنید.");
+  }
+}
+""".trimIndent()
+
+    private fun channelBroadcasterHandler(): String = """
+async function handleBotEvent(ctx) {
+  let users = await ctx.kvGet("bc_users", []);
+  if (!users.some(u => u.chatId === ctx.chatId)) {
+    users.push({ chatId: ctx.chatId, platform: ctx.platform });
+    await ctx.kvPut("bc_users", users.slice(-500));
+  }
+
+  const rules = await ctx.kvGet("auto_rules", { "سلام": "سلام! چطور می‌تونم کمکتون کنم؟" });
+
+  if (ctx.text === "/start") {
+    const msg = "📢 ربات مدیریت کانال و پاسخ‌گوی خودکار آماده است!" +
+      (ctx.isAdmin() ? "\n\nدستورات ادمین:\n/addrule کلیدواژه | پاسخ\n/rules — لیست قوانین\n/delrule کلیدواژه\n/broadcast متن — ارسال همگانی (" + users.length + " کاربر)\n/post متن — ارسال به کانال تنظیم‌شده" : "");
+    await ctx.reply(msg);
+    return;
+  }
+
+  if (ctx.isAdmin()) {
+    if (ctx.text.startsWith("/addrule ")) {
+      const parts = ctx.text.replace("/addrule ", "").split("|").map(s => s.trim());
+      if (parts.length < 2) {
+        await ctx.reply("فرمت: /addrule کلمه | متن پاسخ");
+        return;
+      }
+      rules[parts[0]] = parts[1];
+      await ctx.kvPut("auto_rules", rules);
+      await ctx.reply("✅ قانون پاسخ خودکار برای «" + parts[0] + "» ذخیره شد.");
+      return;
+    }
+    if (ctx.text === "/rules") {
+      const txt = Object.entries(rules).map(([k, v]) => "• " + k + " ⬅️ " + v).join("\n");
+      await ctx.reply("📋 قوانین پاسخ خودکار:\n\n" + (txt || "خالی"));
+      return;
+    }
+    if (ctx.text.startsWith("/delrule ")) {
+      const key = ctx.text.replace("/delrule ", "").trim();
+      delete rules[key];
+      await ctx.kvPut("auto_rules", rules);
+      await ctx.reply("🗑️ قانون «" + key + "» حذف شد.");
+      return;
+    }
+    if (ctx.text.startsWith("/broadcast ")) {
+      const msg = ctx.text.replace("/broadcast ", "").trim();
+      let sent = 0;
+      for (const u of users.slice(0, 45)) {
+        await sendToPlatform(ctx.env, u.platform, u.chatId, "📢 پیام همگانی:\n\n" + msg);
+        sent++;
+      }
+      await ctx.reply("✅ پیام همگانی برای " + sent + " کاربر ارسال شد.");
+      return;
+    }
+    if (ctx.text.startsWith("/post ")) {
+      const target = String(ctx.config.TARGET_CHANNEL_ID || "").trim();
+      if (!target) {
+        await ctx.reply("⚠️ شناسه کانال مقصد در تنظیمات ربات وارد نشده است.");
+        return;
+      }
+      await ctx.sendTo(target, ctx.text.replace("/post ", "").trim());
+      await ctx.reply("✅ پست با موفقیت به کانال " + target + " ارسال شد.");
+      return;
+    }
+  }
+
+  for (const [keyword, replyText] of Object.entries(rules)) {
+    if (ctx.text.includes(keyword)) {
+      await ctx.reply(replyText);
+      return;
+    }
+  }
+}
+""".trimIndent()
+
+    private fun entertainmentQuizHandler(): String = """
+const HAFEZ_LIST = [
+  { poem: "الا یا ایها الساقی ادر کاسا و ناولها / که عشق آسان نمود اول ولی افتاد مشکل‌ها", mean: "در آغاز مسیر ممکن است سختی ببینی، اما با صبر و توکل گشایش بزرگی در راه است." },
+  { poem: "یوسف گمگشته بازآید به کنعان غم مخور / کلبه احزان شود روزی گلستان غم مخور", mean: "خبر خوشی در راه است و نگرانی‌هایت به زودی به آرامش و شادی تبدیل می‌شود." },
+  { poem: "درخت دوستی بنشان که کام دل به بار آرد / نهال دشمنی برکن که رنج بیشمار آرد", mean: "محبت و بخشش بهترین کلید حل مسئله پیش روی توست." },
+  { poem: "شب تاریک و بیم موج و گردابی چنین هایل / کجا دانند حال ما سبکباران ساحل‌ها", mean: "همراهی و همدلی افراد باتجربه مسیر را برایت روشن می‌کند." }
+];
+
+const QUIZZES = [
+  { q: "پایتخت کشور استرالیا کدام شهر است؟", opts: ["سیدنی", "کانبرا", "ملبورن"], ans: 1 },
+  { q: "سیاره سرخ منظومه شمسی کدام است؟", opts: ["مریخ", "زهره", "مشتری"], ans: 0 },
+  { q: "کدام زبان برنامه‌نویسی در کلادفلر ورکرز اجرا می‌شود؟", opts: ["جاوااسکریپت", "سوئیفت", "پی‌اچ‌پی"], ans: 0 },
+  { q: "بزرگ‌ترین اقیانوس کره زمین کدام است؟", opts: ["اطلس", "هند", "آرام"], ans: 2 }
+];
+
+async function handleBotEvent(ctx) {
+  const menu = [
+    [{ id: "ent_fal", label: "فال حافظ 🌙" }, { id: "ent_quiz", label: "مسابقه اطلاعات عمومی 🧠" }],
+    [{ id: "ent_top", label: "جدول امتیازات 🏆" }, { id: "ent_dice", label: "شانس امروز 🎲" }]
+  ];
+
+  if (ctx.buttonId === "ent_fal" || ctx.text === "/fal") {
+    const f = HAFEZ_LIST[Math.floor(Math.random() * HAFEZ_LIST.length)];
+    await ctx.reply("🌙 فال حافظ شما:\n\n«" + f.poem + "»\n\n✨ تعبیر:\n" + f.mean, menu);
+    return;
+  }
+
+  if (ctx.buttonId === "ent_dice") {
+    const num = Math.floor(Math.random() * 100) + 1;
+    await ctx.reply("🎲 عدد شانس امروز شما: " + num + " از ۱۰۰!", menu);
+    return;
+  }
+
+  if (ctx.buttonId === "ent_quiz" || ctx.text === "/quiz") {
+    const idx = Math.floor(Math.random() * QUIZZES.length);
+    const q = QUIZZES[idx];
+    const qButtons = q.opts.map((opt, oi) => [{ id: "qans_" + idx + "_" + oi, label: opt }]);
+    await ctx.reply("🧠 سوال مسابقه:\n\n" + q.q, qButtons);
+    return;
+  }
+
+  if (ctx.buttonId.startsWith("qans_")) {
+    const parts = ctx.buttonId.split("_");
+    const qIdx = Number(parts[1]);
+    const optIdx = Number(parts[2]);
+    const q = QUIZZES[qIdx];
+    const board = await ctx.kvGet("quiz_board", {});
+    const currentScore = board[ctx.userId] || 0;
+    if (q && q.ans === optIdx) {
+      board[ctx.userId] = currentScore + 10;
+      await ctx.kvPut("quiz_board", board);
+      await ctx.reply("🎉 آفرین! پاسخ کاملاً درست بود (+۱۰ امتیاز).\nامتیاز کل شما: " + board[ctx.userId], menu);
+    } else {
+      await ctx.reply("❌ پاسخ نادرست بود! جواب صحیح: " + (q ? q.opts[q.ans] : "-"), menu);
+    }
+    return;
+  }
+
+  if (ctx.buttonId === "ent_top" || ctx.text === "/top") {
+    const board = await ctx.kvGet("quiz_board", {});
+    const sorted = Object.entries(board).sort((a, b) => b[1] - a[1]).slice(0, 8);
+    const txt = sorted.length === 0 ? "هنوز امتیازی ثبت نشده است." : sorted.map(([uid, sc], i) => (i + 1) + ". کاربر " + uid.slice(-4) + " — " + sc + " امتیاز").join("\n");
+    await ctx.reply("🏆 جدول برترین‌های مسابقه:\n\n" + txt, menu);
+    return;
+  }
+
+  await ctx.reply("🎭 به ربات سرگرمی، فال و مسابقه خوش آمدید!", menu);
+}
+""".trimIndent()
+
+    private fun forceJoinReferralHandler(): String = """
+async function checkTelegramMembership(env, channel, userId) {
+  if (!env.TG_TOKEN || !channel) return true;
+  const res = await tgCall(env.TG_TOKEN, "getChatMember", { chat_id: channel, user_id: Number(userId) });
+  const status = res?.result?.status;
+  return ["creator", "administrator", "member", "restricted"].includes(status);
+}
+
+async function handleBotEvent(ctx) {
+  const channel = String(ctx.config.REQUIRED_CHANNEL || "").trim();
+
+  if (ctx.text.startsWith("/start ref_")) {
+    const referrerId = ctx.text.replace("/start ref_", "").trim();
+    if (referrerId && referrerId !== ctx.userId) {
+      const invitedKey = "invited_" + ctx.userId;
+      const already = await ctx.kvGet(invitedKey, false);
+      if (!already) {
+        await ctx.kvPut(invitedKey, true);
+        const refs = await ctx.kvGet("refs_" + referrerId, 0);
+        await ctx.kvPut("refs_" + referrerId, refs + 1);
+        await ctx.sendTo(referrerId, "🎉 یک کاربر جدید با لینک دعوت شما وارد ربات شد! تعداد دعوت‌های شما: " + (refs + 1));
+      }
+    }
+  }
+
+  if (ctx.platform === "telegram" && channel) {
+    const joined = await checkTelegramMembership(ctx.env, channel, ctx.userId);
+    if (!joined) {
+      const cleanChan = channel.replace("@", "");
+      await ctx.reply(
+        "🔒 برای استفاده از ربات، ابتدا در کانال زیر عضو شوید و سپس دکمه «عضو شدم» را بزنید:",
+        [
+          [{ id: "open_chan", label: "عضویت در کانال 📢", url: "https://t.me/" + cleanChan }],
+          [{ id: "verify_join", label: "عضو شدم ✅" }]
+        ]
+      );
+      return;
+    }
+  }
+
+  const myRefs = await ctx.kvGet("refs_" + ctx.userId, 0);
+  await ctx.reply(
+    "✅ دسترسی شما تایید شد!\n\n👥 تعداد دعوت‌های موفق شما: " + myRefs +
+    "\n🔗 کد دعوت شما: /start ref_" + ctx.userId,
+    [[{ id: "refresh_ref", label: "بروزرسانی آمار دعوت 🔄" }]]
+  );
+}
+""".trimIndent()
+
+    private fun customWorkerHandler(): String = """
+async function handleBotEvent(ctx) {
+  const greeting = ctx.config.CUSTOM_GREETING || "سلام! من ربات اختصاصی مارگو روی کلادفلر هستم.";
+
+  if (ctx.text === "/start" || ctx.buttonId === "btn_home") {
+    await ctx.reply(greeting, [
+      [{ id: "btn_ping", label: "تست سرعت کلادفلر ⚡" }],
+      [{ id: "btn_info", label: "اطلاعات چت من ℹ️" }]
+    ]);
+    return;
+  }
+
+  if (ctx.buttonId === "btn_ping") {
+    await ctx.reply("⚡ پونگ! ربات از شبکه لبه کلادفلر با موفقیت پاسخ داد.");
+    return;
+  }
+
+  if (ctx.buttonId === "btn_info") {
+    await ctx.reply("🆔 شناسه چت: " + ctx.chatId + "\n👤 شناسه کاربر: " + ctx.userId + "\n🌐 پلتفرم: " + ctx.platform);
+    return;
+  }
+
+  await ctx.reply("پیام شما دریافت شد:\n" + ctx.text);
+}
+""".trimIndent()
+}

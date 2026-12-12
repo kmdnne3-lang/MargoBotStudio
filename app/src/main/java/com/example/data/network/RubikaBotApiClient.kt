@@ -1,0 +1,171 @@
+package com.example.data.network
+
+import com.example.domain.model.ApiResult
+import com.example.domain.model.BotIdentity
+import com.example.domain.model.BotPlatform
+import com.example.domain.model.WebhookDiagnostic
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+
+/**
+ * Official Rubika Bot API v3 Client
+ * Base URL: https://botapi.rubika.ir/v3/{token}/{method}
+ * All requests MUST be HTTP POST with Content-Type: application/json and valid JSON body.
+ */
+class RubikaBotApiClient(
+    private val client: OkHttpClient = CloudflareApiClient.defaultOkHttpClient(),
+    private val baseUrl: String = "https://botapi.rubika.ir/v3"
+) {
+    private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+
+    suspend fun getMe(botToken: String): ApiResult<BotIdentity> = withContext(Dispatchers.IO) {
+        val token = normalizeToken(botToken)
+        if (token.isBlank()) return@withContext ApiResult.Error("توکن ربات روبیکا خالی است.")
+        executeRubikaCall("$baseUrl/$token/getMe", JSONObject()) { root ->
+            val bot = root.optJSONObject("data")?.optJSONObject("bot") ?: JSONObject()
+            val username = bot.optString("username")
+            BotIdentity(
+                platform = BotPlatform.RUBIKA,
+                id = bot.optString("bot_id"),
+                title = bot.optString("bot_title", "Rubika Bot"),
+                username = username,
+                shareUrl = bot.optString("share_url", if (username.isNotBlank()) "https://rubika.ir/$username" else "")
+            )
+        }
+    }
+
+    /**
+     * Registers Rubika webhook endpoints using official v3 method `updateBotEndpoints`.
+     * Registers ReceiveUpdate & ReceiveInlineMessage (required), plus ReceiveQuery & GetSelectionItem (best-effort).
+     */
+    suspend fun registerAllEndpoints(
+        botToken: String,
+        workerBaseUrl: String
+    ): ApiResult<WebhookDiagnostic> = withContext(Dispatchers.IO) {
+        val token = normalizeToken(botToken)
+        if (token.isBlank()) return@withContext ApiResult.Error("توکن ربات روبیکا خالی است.")
+        val cleanBase = workerBaseUrl.trim().trimEnd('/')
+
+        val updateRes = updateBotEndpoint(token, cleanBase, "ReceiveUpdate")
+        if (updateRes is ApiResult.Error) {
+            return@withContext ApiResult.Error(
+                "خطا در ثبت ReceiveUpdate روبیکا: ${updateRes.message}",
+                updateRes.code
+            )
+        }
+
+        val inlineRes = updateBotEndpoint(token, cleanBase, "ReceiveInlineMessage")
+        if (inlineRes is ApiResult.Error) {
+            return@withContext ApiResult.Error(
+                "ReceiveUpdate ثبت شد اما خطا در ReceiveInlineMessage: ${inlineRes.message}",
+                inlineRes.code
+            )
+        }
+
+        // Optional endpoint types supported by Rubika Bot API v3
+        val queryRes = updateBotEndpoint(token, cleanBase, "ReceiveQuery")
+        val selectionRes = updateBotEndpoint(token, cleanBase, "GetSelectionItem")
+
+        val extraDetails = buildList {
+            add("ReceiveUpdate ✓")
+            add("ReceiveInlineMessage ✓")
+            if (queryRes is ApiResult.Success) add("ReceiveQuery ✓")
+            if (selectionRes is ApiResult.Success) add("GetSelectionItem ✓")
+        }.joinToString(" | ")
+
+        ApiResult.Success(
+            WebhookDiagnostic(
+                platform = BotPlatform.RUBIKA,
+                isConfigured = true,
+                currentUrl = cleanBase,
+                detailMessage = extraDetails
+            )
+        )
+    }
+
+    suspend fun updateBotEndpoint(
+        botToken: String,
+        url: String,
+        type: String
+    ): ApiResult<String> = withContext(Dispatchers.IO) {
+        val token = normalizeToken(botToken)
+        val payload = JSONObject()
+            .put("url", url.trim())
+            .put("type", type)
+        executeRubikaCall("$baseUrl/$token/updateBotEndpoints", payload) { root ->
+            root.optString("status", "OK")
+        }
+    }
+
+    suspend fun sendTestMessage(
+        botToken: String,
+        chatId: String,
+        text: String
+    ): ApiResult<String> = withContext(Dispatchers.IO) {
+        val token = normalizeToken(botToken)
+        val payload = JSONObject()
+            .put("chat_id", chatId.trim())
+            .put("text", text)
+        executeRubikaCall("$baseUrl/$token/sendMessage", payload) { root ->
+            val msgId = root.optJSONObject("data")?.optString("message_id").orEmpty()
+            if (msgId.isNotBlank()) "پیام روبیکا ارسال شد (ID: $msgId)" else "پیام روبیکا با موفقیت ارسال شد"
+        }
+    }
+
+    internal fun normalizeToken(raw: String): String {
+        return raw.trim().removePrefix("Bearer ").trim()
+    }
+
+    private fun <T> executeRubikaCall(
+        url: String,
+        bodyJson: JSONObject,
+        mapper: (JSONObject) -> T
+    ): ApiResult<T> {
+        return try {
+            val req = Request.Builder()
+                .url(url)
+                .header("Accept", "application/json")
+                .post(bodyJson.toString().toRequestBody(jsonMediaType))
+                .build()
+
+            client.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                if (raw.isBlank()) {
+                    return ApiResult.Error("پاسخ خالی از سرور روبیکا (HTTP ${resp.code})", resp.code)
+                }
+                val json = JSONObject(raw)
+                val status = json.optString("status")
+                val ok = status.equals("OK", ignoreCase = true)
+                if (resp.isSuccessful && ok) {
+                    ApiResult.Success(mapper(json))
+                } else {
+                    val detail = json.optString("status_det").ifBlank {
+                        json.optString("message").ifBlank { status }
+                    }
+                    val friendly = translateRubikaError(status, detail, resp.code)
+                    ApiResult.Error(friendly, resp.code)
+                }
+            }
+        } catch (e: Exception) {
+            ApiResult.Error("خطای ارتباط با سرور روبیکا: ${e.localizedMessage ?: "نامشخص"}")
+        }
+    }
+
+    private fun translateRubikaError(status: String, detail: String, httpCode: Int): String {
+        return when {
+            status.contains("INVALID_AUTH", ignoreCase = true) ||
+                status.contains("NOT_REGISTERED", ignoreCase = true) ||
+                detail.contains("token", ignoreCase = true) ->
+                "توکن ربات روبیکا نامعتبر است یا در @BotFather روبیکا ثبت نشده است ($status)."
+            status.contains("INVALID_INPUT", ignoreCase = true) ->
+                "ورودی ارسالی به API روبیکا معتبر نیست: $detail ($status)"
+            else ->
+                "خطای روبیکا [$status / HTTP $httpCode]: ${detail.ifBlank { "درخواست ناموفق بود" }}"
+        }
+    }
+}

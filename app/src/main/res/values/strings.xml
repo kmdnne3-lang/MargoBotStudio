@@ -1,0 +1,14 @@
+<resources>
+    <string name="app_name">ربات ساز مارگو</string>
+    <string name="nav_dashboard">داشبورد</string>
+    <string name="nav_studio">ساخت ربات</string>
+    <string name="nav_my_bots">ربات‌های من</string>
+    <string name="nav_settings">تنظیمات</string>
+    <string name="hero_subtitle">استودیو ابری ساخت و مدیریت ربات‌های تلگرام و روبیکا روی کلادفلر ورکرز</string>
+    <string name="cf_connected">متصل به کلادفلر</string>
+    <string name="cf_disconnected">کلادفلر متصل نیست</string>
+    <string name="action_verify_cf">تأیید و اتصال کلادفلر</string>
+    <string name="action_deploy_bot">استقرار روی کلادفلر و ثبت وب‌هوک</string>
+    <string name="action_sync_workers">همگام‌سازی ورکرها</string>
+    <string name="error_missing_cf_token">لطفاً ابتدا توکن کلادفلر و شناسه اکانت را در تنظیمات وارد کنید.</string>
+</resources>
