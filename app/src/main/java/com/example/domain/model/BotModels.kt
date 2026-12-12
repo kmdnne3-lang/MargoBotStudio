@@ -82,6 +82,11 @@ data class DeploymentStepResult(
     val message: String
 )
 
+data class RubikaUpdatesPage(
+    val updatesJson: List<String>,
+    val nextOffsetId: String
+)
+
 sealed interface ApiResult<out T> {
     data class Success<T>(val data: T) : ApiResult<T>
     data class Error(val message: String, val code: Int = -1) : ApiResult<Nothing>

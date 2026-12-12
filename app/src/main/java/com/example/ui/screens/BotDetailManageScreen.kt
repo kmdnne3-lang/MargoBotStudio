@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.Delete
@@ -27,7 +28,9 @@ import androidx.compose.material.icons.rounded.HealthAndSafety
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -51,6 +54,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -84,7 +88,13 @@ fun BotDetailManageScreen(
     onRepairWebhooks: (DeployedBotEntity) -> Unit,
     onCheckDiagnostics: (DeployedBotEntity) -> Unit,
     onPingWorker: (String) -> Unit,
+    onFetchWorkerLogs: (String) -> Unit,
+    onTriggerWorkerRubikaPoll: (String) -> Unit,
+    onPollRubikaOnce: (DeployedBotEntity) -> Unit,
+    onToggleRubikaBridge: (DeployedBotEntity) -> Unit,
+    onStopRubikaBridge: () -> Unit,
     onSimulateRubikaWebhook: (String, String) -> Unit,
+    onSimulateTelegramWebhook: (String, String) -> Unit,
     onSendTestMessage: (BotPlatform, String, String, String) -> Unit,
     onLoadKvKeys: (String) -> Unit,
     onReadKvKey: (String, String) -> Unit,
@@ -92,6 +102,7 @@ fun BotDetailManageScreen(
     onDeleteKvKey: (String, String) -> Unit,
     onFetchRemoteScript: (DeployedBotEntity, (String) -> Unit) -> Unit,
     onRedeployScript: (DeployedBotEntity, String) -> Unit,
+    onUpgradeFromTemplate: (DeployedBotEntity) -> Unit,
     onDeleteBot: (DeployedBotEntity, Boolean) -> Unit,
     onClearOutcome: () -> Unit,
     modifier: Modifier = Modifier
@@ -100,7 +111,7 @@ fun BotDetailManageScreen(
     var showDeleteDialog by remember { mutableStateOf(false) }
     var deleteRemoteWorker by remember { mutableStateOf(true) }
 
-    var scriptEditorText by remember(bot.id) {
+    var scriptEditorText by remember(bot.id, bot.workerScript) {
         mutableStateOf(
             bot.workerScript.ifBlank {
                 BotTemplateCatalog.generateWorkerScript(bot.templateId, bot.displayName)
@@ -112,6 +123,12 @@ fun BotDetailManageScreen(
         onCheckDiagnostics(bot)
         if (bot.kvNamespaceId.isNotBlank()) {
             onLoadKvKeys(bot.kvNamespaceId)
+        }
+    }
+
+    DisposableEffect(bot.id) {
+        onDispose {
+            onStopRubikaBridge()
         }
     }
 
@@ -210,13 +227,19 @@ fun BotDetailManageScreen(
                         bot = bot,
                         uiState = uiState,
                         onRepairWebhooks = { onRepairWebhooks(bot) },
-                        onCheckDiagnostics = { onCheckDiagnostics(bot) }
+                        onCheckDiagnostics = { onCheckDiagnostics(bot) },
+                        onUpgradeFromTemplate = { onUpgradeFromTemplate(bot) }
                     )
                     1 -> LiveTestTab(
                         bot = bot,
                         uiState = uiState,
                         onPingWorker = { onPingWorker(bot.workerUrl) },
+                        onFetchLogs = { onFetchWorkerLogs(bot.workerUrl) },
+                        onTriggerWorkerPoll = { onTriggerWorkerRubikaPoll(bot.workerUrl) },
+                        onPollRubikaOnce = { onPollRubikaOnce(bot) },
+                        onToggleRubikaBridge = { onToggleRubikaBridge(bot) },
                         onSimulateRubika = { txt -> onSimulateRubikaWebhook(bot.workerUrl, txt) },
+                        onSimulateTelegram = { txt -> onSimulateTelegramWebhook(bot.workerUrl, txt) },
                         onSendDirect = onSendTestMessage
                     )
                     2 -> KvInspectorTab(
@@ -247,7 +270,8 @@ private fun OverviewTab(
     bot: DeployedBotEntity,
     uiState: MargoUiState,
     onRepairWebhooks: () -> Unit,
-    onCheckDiagnostics: () -> Unit
+    onCheckDiagnostics: () -> Unit,
+    onUpgradeFromTemplate: () -> Unit
 ) {
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
@@ -289,6 +313,27 @@ private fun OverviewTab(
                     Icon(Icons.Rounded.HealthAndSafety, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.size(6.dp))
                     Text("بررسی سلامت")
+                }
+            }
+        }
+
+        if (bot.templateId != "custom_worker") {
+            item {
+                OutlinedButton(
+                    onClick = onUpgradeFromTemplate,
+                    enabled = !uiState.isDeploying,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("upgrade_redeploy_btn")
+                ) {
+                    if (uiState.isDeploying) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    } else {
+                        Icon(Icons.Rounded.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
+                    }
+                    Spacer(modifier = Modifier.size(6.dp))
+                    Text("بروزرسانی هسته ورکر و ثبت مجدد سکرت‌ها")
                 }
             }
         }
@@ -363,7 +408,12 @@ private fun LiveTestTab(
     bot: DeployedBotEntity,
     uiState: MargoUiState,
     onPingWorker: () -> Unit,
+    onFetchLogs: () -> Unit,
+    onTriggerWorkerPoll: () -> Unit,
+    onPollRubikaOnce: () -> Unit,
+    onToggleRubikaBridge: () -> Unit,
     onSimulateRubika: (String) -> Unit,
+    onSimulateTelegram: (String) -> Unit,
     onSendDirect: (BotPlatform, String, String, String) -> Unit
 ) {
     var simText by remember { mutableStateOf("/start") }
@@ -392,7 +442,7 @@ private fun LiveTestTab(
                     modifier = Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("۱. تست سلامت کلادفلر ورکر و شبیه‌ساز روبیکا", style = MaterialTheme.typography.titleSmall)
+                    Text("۱. تست سلامت کلادفلر ورکر، لاگ‌ها و شبیه‌ساز", style = MaterialTheme.typography.titleSmall)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -402,24 +452,132 @@ private fun LiveTestTab(
                             enabled = !uiState.isTestingConsole,
                             modifier = Modifier.weight(1f)
                         ) {
-                            Icon(Icons.Rounded.PlayArrow, contentDescription = null)
+                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.size(4.dp))
                             Text("تست GET / ورکر")
+                        }
+                        OutlinedButton(
+                            onClick = onFetchLogs,
+                            enabled = !uiState.isTestingConsole,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("fetch_logs_btn")
+                        ) {
+                            Icon(Icons.Rounded.BugReport, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.size(4.dp))
+                            Text("لاگ زنده (/logs)")
                         }
                     }
                     OutlinedTextField(
                         value = simText,
                         onValueChange = { simText = it },
-                        label = { Text("متن پیام شبیه‌سازی وب‌هوک روبیکا") },
+                        label = { Text("متن پیام شبیه‌سازی وب‌هوک") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Button(
-                        onClick = { onSimulateRubika(simText) },
-                        enabled = !uiState.isTestingConsole,
-                        modifier = Modifier.fillMaxWidth()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text("ارسال شبیه‌سازی /receiveUpdate روبیکا به ورکر")
+                        if (bot.rubikaToken.isNotBlank() || bot.platform != BotPlatform.TELEGRAM) {
+                            Button(
+                                onClick = { onSimulateRubika(simText) },
+                                enabled = !uiState.isTestingConsole,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("تست وب‌هوک روبیکا")
+                            }
+                        }
+                        if (bot.telegramToken.isNotBlank() || bot.platform != BotPlatform.RUBIKA) {
+                            Button(
+                                onClick = { onSimulateTelegram(simText) },
+                                enabled = !uiState.isTestingConsole,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("تست وب‌هوک تلگرام")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (bot.rubikaToken.isNotBlank() || bot.platform != BotPlatform.TELEGRAM) {
+            item {
+                Card(
+                    shape = MaterialTheme.shapes.medium,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(
+                        1.dp,
+                        if (uiState.isRubikaBridgeActive) SuccessGreen else MaterialTheme.colorScheme.outline
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text("۲. پل زنده روبیکا (دریافت واقعی پیام با getUpdates)", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            text = "اگر سرورهای روبیکا به آدرس workers.dev دسترسی مستقیم نداشته باشند، با این بخش پیام‌های واقعی روبیکا (getUpdates) مستقیماً دریافت و به ربات تحویل داده می‌شوند.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = onPollRubikaOnce,
+                                enabled = !uiState.isTestingConsole && bot.rubikaToken.isNotBlank(),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("poll_rubika_once_btn")
+                            ) {
+                                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.size(4.dp))
+                                Text("دریافت فوری پیام‌ها")
+                            }
+                            OutlinedButton(
+                                onClick = onTriggerWorkerPoll,
+                                enabled = !uiState.isTestingConsole,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("worker_poll_rubika_btn")
+                            ) {
+                                Text("پولینگ از سرور کلادفلر")
+                            }
+                        }
+                        Button(
+                            onClick = onToggleRubikaBridge,
+                            enabled = bot.rubikaToken.isNotBlank(),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (uiState.isRubikaBridgeActive) ErrorRed else MaterialTheme.colorScheme.primary
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("toggle_rubika_bridge_btn")
+                        ) {
+                            Icon(
+                                imageVector = if (uiState.isRubikaBridgeActive) Icons.Rounded.Stop else Icons.Rounded.Sync,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.size(6.dp))
+                            Text(
+                                if (uiState.isRubikaBridgeActive) {
+                                    "توقف پل زنده روبیکا (در حال اجرا...)"
+                                } else {
+                                    "روشن کردن پل زنده روبیکا (تست آنی پیام‌ها)"
+                                }
+                            )
+                        }
+                        uiState.rubikaBridgeStatus?.let { status ->
+                            Text(
+                                text = status,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (uiState.isRubikaBridgeActive) SuccessGreen else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
             }
@@ -435,7 +593,7 @@ private fun LiveTestTab(
                     modifier = Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("۲. ارسال مستقیم پیام تست از طریق ربات", style = MaterialTheme.typography.titleSmall)
+                    Text("۳. ارسال مستقیم پیام تست از طریق ربات", style = MaterialTheme.typography.titleSmall)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (bot.rubikaToken.isNotBlank()) {
                             FilterChip(

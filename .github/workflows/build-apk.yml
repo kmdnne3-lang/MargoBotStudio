@@ -1,0 +1,64 @@
+name: Build & Release Margo Bot Builder APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Setup Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Prepare debug keystore
+        run: |
+          if [ -f debug.keystore.base64 ]; then
+            base64 -d debug.keystore.base64 > debug.keystore
+          fi
+
+      - name: Make gradlew executable
+        run: chmod +x gradlew
+
+      - name: Run unit tests
+        run: ./gradlew :app:testDebugUnitTest
+
+      - name: Build Debug APK
+        run: ./gradlew :app:assembleDebug
+
+      - name: Prepare named APK artifact
+        run: |
+          mkdir -p release-apk
+          APK_FILE=$(find app/build/outputs/apk/debug -name "*.apk" | head -n 1)
+          cp "$APK_FILE" release-apk/margo-bot-builder-debug.apk
+
+      - name: Upload APK Workflow Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: margo-bot-builder-debug-apk
+          path: release-apk/margo-bot-builder-debug.apk
+
+      - name: Publish Direct Download Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: Margo Bot Builder — Latest Debug APK
+          body: |
+            فایل نصبی آماده Debug APK اپلیکیشن **ربات ساز مارگو** (بیلد شماره `${{ github.run_number }}`).
+            برای نصب مستقیم روی گوشی اندروید، فایل `margo-bot-builder-debug.apk` را دانلود کنید.
+          files: release-apk/margo-bot-builder-debug.apk
+          prerelease: false
+          make_latest: true

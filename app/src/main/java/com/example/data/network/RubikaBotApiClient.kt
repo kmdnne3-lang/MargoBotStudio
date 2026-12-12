@@ -3,6 +3,7 @@ package com.example.data.network
 import com.example.domain.model.ApiResult
 import com.example.domain.model.BotIdentity
 import com.example.domain.model.BotPlatform
+import com.example.domain.model.RubikaUpdatesPage
 import com.example.domain.model.WebhookDiagnostic
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -51,7 +52,7 @@ class RubikaBotApiClient(
         if (token.isBlank()) return@withContext ApiResult.Error("توکن ربات روبیکا خالی است.")
         val cleanBase = workerBaseUrl.trim().trimEnd('/')
 
-        val updateRes = updateBotEndpoint(token, cleanBase, "ReceiveUpdate")
+        val updateRes = updateBotEndpoint(token, "$cleanBase/receiveUpdate", "ReceiveUpdate")
         if (updateRes is ApiResult.Error) {
             return@withContext ApiResult.Error(
                 "خطا در ثبت ReceiveUpdate روبیکا: ${updateRes.message}",
@@ -59,7 +60,7 @@ class RubikaBotApiClient(
             )
         }
 
-        val inlineRes = updateBotEndpoint(token, cleanBase, "ReceiveInlineMessage")
+        val inlineRes = updateBotEndpoint(token, "$cleanBase/receiveInlineMessage", "ReceiveInlineMessage")
         if (inlineRes is ApiResult.Error) {
             return@withContext ApiResult.Error(
                 "ReceiveUpdate ثبت شد اما خطا در ReceiveInlineMessage: ${inlineRes.message}",
@@ -117,8 +118,52 @@ class RubikaBotApiClient(
         }
     }
 
+    suspend fun getUpdates(
+        botToken: String,
+        offsetId: String? = null,
+        limit: Int = 20
+    ): ApiResult<RubikaUpdatesPage> = withContext(Dispatchers.IO) {
+        val token = normalizeToken(botToken)
+        if (token.isBlank()) return@withContext ApiResult.Error("توکن ربات روبیکا خالی است.")
+        val payload = JSONObject().put("limit", limit)
+        if (!offsetId.isNullOrBlank()) {
+            payload.put("offset_id", offsetId)
+        }
+        executeRubikaCall("$baseUrl/$token/getUpdates", payload) { root ->
+            val data = root.optJSONObject("data") ?: root
+            val arr = data.optJSONArray("updates") ?: root.optJSONArray("updates") ?: org.json.JSONArray()
+            val nextOffset = data.optString("next_offset_id").ifBlank { root.optString("next_offset_id") }
+            val items = buildList {
+                for (i in 0 until arr.length()) {
+                    add(arr.getJSONObject(i).toString())
+                }
+            }
+            RubikaUpdatesPage(
+                updatesJson = items,
+                nextOffsetId = nextOffset
+            )
+        }
+    }
+
+    suspend fun executeRawMethod(
+        botToken: String,
+        method: String,
+        payload: JSONObject
+    ): ApiResult<String> = withContext(Dispatchers.IO) {
+        val token = normalizeToken(botToken)
+        if (token.isBlank()) return@withContext ApiResult.Error("توکن ربات روبیکا خالی است.")
+        executeRubikaCall("$baseUrl/$token/${method.trim()}", payload) { root ->
+            root.optString("status", "OK")
+        }
+    }
+
     internal fun normalizeToken(raw: String): String {
-        return raw.trim().removePrefix("Bearer ").trim()
+        return raw.trim()
+            .replace("\n", "")
+            .replace("\r", "")
+            .replace(" ", "")
+            .removePrefix("Bearer ")
+            .trim()
     }
 
     private fun <T> executeRubikaCall(

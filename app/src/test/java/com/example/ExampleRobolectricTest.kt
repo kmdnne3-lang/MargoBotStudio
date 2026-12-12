@@ -65,5 +65,11 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("settings_list")
             .performScrollToNode(hasTestTag("verify_cf_button"))
         composeRule.onNodeWithTag("verify_cf_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_list")
+            .performScrollToNode(hasTestTag("github_username_input"))
+        composeRule.onNodeWithTag("github_username_input").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_list")
+            .performScrollToNode(hasTestTag("github_apk_url_box"))
+        composeRule.onNodeWithTag("github_apk_url_box").assertIsDisplayed()
     }
 }

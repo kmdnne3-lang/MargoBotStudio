@@ -16,8 +16,10 @@ import com.example.domain.model.CloudflareKvPair
 import com.example.domain.model.CloudflareWorkerSummary
 import com.example.domain.model.DeploymentStepResult
 import com.example.domain.model.WebhookDiagnostic
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
@@ -154,12 +156,27 @@ class BotRepository(
         val needsTg = request.platform == BotPlatform.TELEGRAM || request.platform == BotPlatform.DUAL
         val needsRubika = request.platform == BotPlatform.RUBIKA || request.platform == BotPlatform.DUAL
 
+        val normalizedTgToken = telegramApi.normalizeToken(request.telegramToken)
+        val normalizedRubikaToken = rubikaApi.normalizeToken(request.rubikaToken)
+
         var tgIdentity: BotIdentity? = null
         if (needsTg) {
-            when (val res = telegramApi.getMe(request.telegramToken)) {
+            if (normalizedTgToken.isBlank()) {
+                steps += DeploymentStepResult("تأیید توکن تلگرام (getMe)", false, "توکن ربات تلگرام خالی است.")
+                return DeployBotOutcome(null, steps, false, "خطا در توکن تلگرام: توکن وارد نشده است.")
+            }
+            when (val res = telegramApi.getMe(normalizedTgToken)) {
                 is ApiResult.Error -> {
-                    steps += DeploymentStepResult("تأیید توکن تلگرام (getMe)", false, res.message)
-                    return DeployBotOutcome(null, steps, false, "خطا در توکن تلگرام: ${res.message}")
+                    if (res.code > 0) {
+                        steps += DeploymentStepResult("تأیید توکن تلگرام (getMe)", false, res.message)
+                        return DeployBotOutcome(null, steps, false, "خطا در توکن تلگرام: ${res.message}")
+                    } else {
+                        steps += DeploymentStepResult(
+                            "تأیید توکن تلگرام (عبور از فیلترینگ)",
+                            true,
+                            "دسترسی مستقیم گوشی به تلگرام برقرار نشد؛ ثبت وب‌هوک از طریق کلادفلر ادامه می‌یابد."
+                        )
+                    }
                 }
                 is ApiResult.Success -> {
                     tgIdentity = res.data
@@ -231,8 +248,8 @@ class BotRepository(
             "EXTRA_CONFIG" to extraJson
         )
         val secretVars = buildMap {
-            if (request.telegramToken.isNotBlank()) put("TG_TOKEN", request.telegramToken.trim())
-            if (request.rubikaToken.isNotBlank()) put("RUBIKA_TOKEN", rubikaApi.normalizeToken(request.rubikaToken))
+            if (normalizedTgToken.isNotBlank()) put("TG_TOKEN", normalizedTgToken)
+            if (normalizedRubikaToken.isNotBlank()) put("RUBIKA_TOKEN", normalizedRubikaToken)
             if (request.aiApiKey.isNotBlank()) put("AI_API_KEY", request.aiApiKey.trim())
         }
 
@@ -288,13 +305,36 @@ class BotRepository(
         }
 
         val workerUrl = "https://$workerName.$subdomain.workers.dev"
+        waitForWorkerEdgeReady(workerUrl)
         val statusParts = mutableListOf<String>()
         var allWebhooksOk = true
 
         if (needsTg) {
-            when (val tgHook = telegramApi.setWebhook(request.telegramToken, "$workerUrl/telegram")) {
+            when (val tgHook = setTelegramWebhookWithFallback(workerUrl, normalizedTgToken)) {
                 is ApiResult.Success -> {
-                    steps += DeploymentStepResult("ثبت وب‌هوک تلگرام", true, tgHook.data)
+                    if (tgIdentity == null) {
+                        val proxyMe = cloudflareApi.callWorkerTelegramAdmin(workerUrl, normalizedTgToken, "getMe")
+                        if (proxyMe is ApiResult.Success) {
+                            val r = proxyMe.data.optJSONObject("result")
+                            if (r != null) {
+                                tgIdentity = BotIdentity(
+                                    platform = BotPlatform.TELEGRAM,
+                                    id = r.optLong("id").toString(),
+                                    title = r.optString("first_name", "Telegram Bot"),
+                                    username = r.optString("username")
+                                )
+                            }
+                        }
+                    }
+                    val info = getTelegramWebhookInfoWithFallback(workerUrl, normalizedTgToken)
+                    val hookVerified = info is ApiResult.Success && info.data.isConfigured
+                    val hookErr = (info as? ApiResult.Success)?.data?.lastError.orEmpty()
+                    val detail = when {
+                        hookErr.isNotBlank() -> "${tgHook.data} | هشدار تلگرام: $hookErr"
+                        hookVerified -> "${tgHook.data} (تأیید شده روی سرور تلگرام)"
+                        else -> tgHook.data
+                    }
+                    steps += DeploymentStepResult("ثبت وب‌هوک تلگرام", true, detail)
                     statusParts += "TG ✓"
                 }
                 is ApiResult.Error -> {
@@ -306,7 +346,15 @@ class BotRepository(
         }
 
         if (needsRubika) {
-            when (val rubHook = rubikaApi.registerAllEndpoints(request.rubikaToken, workerUrl)) {
+            when (val cronRes = cloudflareApi.setWorkerCronSchedules(creds.apiToken, creds.accountId, workerName, listOf("* * * * *"))) {
+                is ApiResult.Success -> {
+                    steps += DeploymentStepResult("کرون‌پولینگ خودکار روبیکا", true, "دریافت خودکار پیام‌های روبیکا هر ۱ دقیقه (getUpdates)")
+                }
+                is ApiResult.Error -> {
+                    steps += DeploymentStepResult("کرون‌پولینگ روبیکا (اختیاری)", true, "تنظیم کرون خودکار انجام نشد؛ از وب‌هوک یا پل زنده داخل اپ استفاده کنید")
+                }
+            }
+            when (val rubHook = rubikaApi.registerAllEndpoints(normalizedRubikaToken, workerUrl)) {
                 is ApiResult.Success -> {
                     steps += DeploymentStepResult("ثبت اندپوینت‌های روبیکا (v3)", true, rubHook.data.detailMessage)
                     statusParts += "Rubika ✓"
@@ -326,9 +374,9 @@ class BotRepository(
             workerUrl = workerUrl,
             platformName = request.platform.name,
             templateId = request.templateId,
-            telegramToken = request.telegramToken.trim(),
+            telegramToken = normalizedTgToken,
             telegramUsername = tgIdentity?.username ?: "",
-            rubikaToken = rubikaApi.normalizeToken(request.rubikaToken),
+            rubikaToken = normalizedRubikaToken,
             rubikaUsername = rubikaIdentity?.username ?: "",
             kvNamespaceId = kvNamespaceId ?: "",
             adminChatId = request.adminChatId.trim(),
@@ -395,7 +443,7 @@ class BotRepository(
         val msgs = mutableListOf<String>()
         var hasError = false
         if (bot.telegramToken.isNotBlank()) {
-            when (val tg = telegramApi.setWebhook(bot.telegramToken, "${bot.workerUrl}/telegram")) {
+            when (val tg = setTelegramWebhookWithFallback(bot.workerUrl, bot.telegramToken)) {
                 is ApiResult.Success -> msgs += "تلگرام: ${tg.data}"
                 is ApiResult.Error -> {
                     hasError = true
@@ -425,8 +473,44 @@ class BotRepository(
 
     suspend fun runDiagnostics(bot: DeployedBotEntity): List<WebhookDiagnostic> {
         val list = mutableListOf<WebhookDiagnostic>()
+
+        // Check live Cloudflare Worker status & secret bindings
+        when (val health = cloudflareApi.pingWorkerHealth(bot.workerUrl)) {
+            is ApiResult.Success -> {
+                val json = runCatching { JSONObject(health.data) }.getOrNull()
+                if (json != null) {
+                    val hasTg = json.optBoolean("hasTgToken", false)
+                    val hasRub = json.optBoolean("hasRubikaToken", false)
+                    val kv = json.optBoolean("kvConnected", false)
+                    val statusSummary = buildString {
+                        append("ورکر آنلاین ✓ | ")
+                        append("KV: ${if (kv) "✓" else "✗"}")
+                        if (bot.telegramToken.isNotBlank()) append(" | TG_TOKEN: ${if (hasTg) "✓" else "✗"}")
+                        if (bot.rubikaToken.isNotBlank()) append(" | RUBIKA_TOKEN: ${if (hasRub) "✓" else "✗"}")
+                    }
+                    list += WebhookDiagnostic(
+                        platform = bot.platform,
+                        isConfigured = kv && (bot.telegramToken.isBlank() || hasTg) && (bot.rubikaToken.isBlank() || hasRub),
+                        currentUrl = bot.workerUrl,
+                        detailMessage = statusSummary,
+                        lastError = if ((bot.telegramToken.isNotBlank() && !hasTg) || (bot.rubikaToken.isNotBlank() && !hasRub)) {
+                            "سکرت توکن در ورکر یافت نشد — دکمه «بروزرسانی هسته ورکر» را بزنید."
+                        } else ""
+                    )
+                }
+            }
+            is ApiResult.Error -> {
+                list += WebhookDiagnostic(
+                    platform = bot.platform,
+                    isConfigured = false,
+                    currentUrl = bot.workerUrl,
+                    lastError = "ورکر در دسترس نیست: ${health.message}"
+                )
+            }
+        }
+
         if (bot.telegramToken.isNotBlank()) {
-            when (val info = telegramApi.getWebhookInfo(bot.telegramToken)) {
+            when (val info = getTelegramWebhookInfoWithFallback(bot.workerUrl, bot.telegramToken)) {
                 is ApiResult.Success -> list += info.data
                 is ApiResult.Error -> list += WebhookDiagnostic(
                     platform = BotPlatform.TELEGRAM,
@@ -489,6 +573,116 @@ class BotRepository(
         }
         botDao.deleteById(bot.id)
         return ApiResult.Success(Unit)
+    }
+
+    suspend fun fetchWorkerLogs(workerUrl: String): ApiResult<String> =
+        cloudflareApi.fetchWorkerLogs(workerUrl)
+
+    suspend fun triggerWorkerRubikaPoll(workerUrl: String): ApiResult<String> =
+        cloudflareApi.triggerWorkerRubikaPoll(workerUrl)
+
+    suspend fun sendTelegramMessageWithFallback(
+        workerUrl: String,
+        botToken: String,
+        chatId: String,
+        text: String
+    ): ApiResult<String> {
+        val direct = telegramApi.sendTestMessage(botToken, chatId, text)
+        if (direct is ApiResult.Success || direct is ApiResult.Error && direct.code > 0 || workerUrl.isBlank()) {
+            return direct
+        }
+        val payload = JSONObject().put("chat_id", chatId.trim()).put("text", text)
+        return when (val proxied = cloudflareApi.callWorkerTelegramAdmin(workerUrl, telegramApi.normalizeToken(botToken), "sendMessage", payload)) {
+            is ApiResult.Success -> {
+                val msgId = proxied.data.optJSONObject("result")?.optLong("message_id", 0L) ?: 0L
+                ApiResult.Success("پیام از طریق پروکسی کلادفلر ارسال شد (شناسه پیام: $msgId)")
+            }
+            is ApiResult.Error -> proxied
+        }
+    }
+
+    suspend fun pollRubikaAndForwardToWorker(
+        bot: DeployedBotEntity,
+        offsetId: String?
+    ): ApiResult<Pair<String, Int>> {
+        if (bot.rubikaToken.isBlank()) {
+            return ApiResult.Error("توکن ربات روبیکا ثبت نشده است.")
+        }
+        return when (val res = rubikaApi.getUpdates(bot.rubikaToken, offsetId, limit = 25)) {
+            is ApiResult.Error -> res
+            is ApiResult.Success -> {
+                var forwarded = 0
+                for (rawUpd in res.data.updatesJson) {
+                    val fwd = cloudflareApi.sendBridgeUpdateRaw(bot.workerUrl, rawUpd)
+                    if (fwd is ApiResult.Success) {
+                        forwarded++
+                        val pending = runCatching {
+                            JSONObject(fwd.data).optJSONArray("pendingActions")
+                        }.getOrNull()
+                        if (pending != null) {
+                            for (i in 0 until pending.length()) {
+                                val action = pending.optJSONObject(i) ?: continue
+                                val method = action.optString("method")
+                                val payload = action.optJSONObject("payload") ?: JSONObject()
+                                if (method.isNotBlank()) {
+                                    rubikaApi.executeRawMethod(bot.rubikaToken, method, payload)
+                                }
+                            }
+                        }
+                    }
+                }
+                ApiResult.Success(res.data.nextOffsetId to forwarded)
+            }
+        }
+    }
+
+    private suspend fun waitForWorkerEdgeReady(workerUrl: String) {
+        repeat(4) { attempt ->
+            if (cloudflareApi.pingWorkerHealth(workerUrl) is ApiResult.Success) return
+            if (attempt < 3) delay(1200L)
+        }
+    }
+
+    private suspend fun setTelegramWebhookWithFallback(workerUrl: String, botToken: String): ApiResult<String> {
+        val webhookUrl = "${workerUrl.trimEnd('/')}/telegram"
+        val direct = telegramApi.setWebhook(botToken, webhookUrl)
+        if (direct is ApiResult.Success || (direct is ApiResult.Error && direct.code > 0)) {
+            return direct
+        }
+        val payload = JSONObject()
+            .put("url", webhookUrl)
+            .put("drop_pending_updates", true)
+            .put("allowed_updates", JSONArray(listOf("message", "edited_message", "callback_query")))
+        return when (val proxied = cloudflareApi.callWorkerTelegramAdmin(workerUrl, telegramApi.normalizeToken(botToken), "setWebhook", payload)) {
+            is ApiResult.Success -> ApiResult.Success(
+                proxied.data.optString("description", "وب‌هوک تلگرام از طریق کلادفلر ثبت شد")
+            )
+            is ApiResult.Error -> proxied
+        }
+    }
+
+    private suspend fun getTelegramWebhookInfoWithFallback(workerUrl: String, botToken: String): ApiResult<WebhookDiagnostic> {
+        val direct = telegramApi.getWebhookInfo(botToken)
+        if (direct is ApiResult.Success || (direct is ApiResult.Error && direct.code > 0) || workerUrl.isBlank()) {
+            return direct
+        }
+        return when (val proxied = cloudflareApi.callWorkerTelegramAdmin(workerUrl, telegramApi.normalizeToken(botToken), "getWebhookInfo")) {
+            is ApiResult.Success -> {
+                val res = proxied.data.optJSONObject("result") ?: JSONObject()
+                val url = res.optString("url")
+                ApiResult.Success(
+                    WebhookDiagnostic(
+                        platform = BotPlatform.TELEGRAM,
+                        isConfigured = url.isNotBlank(),
+                        currentUrl = url,
+                        pendingUpdates = res.optInt("pending_update_count", 0),
+                        lastError = res.optString("last_error_message"),
+                        detailMessage = if (url.isNotBlank()) "متصل و آماده دریافت پیام (بررسی‌شده از کلادفلر)" else "وب‌هوک تنظیم نشده است"
+                    )
+                )
+            }
+            is ApiResult.Error -> proxied
+        }
     }
 
     suspend fun listKvKeys(namespaceId: String): ApiResult<List<String>> {

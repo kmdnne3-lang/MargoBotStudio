@@ -37,9 +37,14 @@ class TelegramBotApiClient(
     suspend fun setWebhook(botToken: String, webhookUrl: String): ApiResult<String> =
         withContext(Dispatchers.IO) {
             val token = normalizeToken(botToken)
+            val allowedUpdates = org.json.JSONArray()
+                .put("message")
+                .put("edited_message")
+                .put("callback_query")
             val payload = JSONObject()
                 .put("url", webhookUrl.trim())
                 .put("drop_pending_updates", true)
+                .put("allowed_updates", allowedUpdates)
                 .toString()
             executeTelegramCall("$baseUrl/bot$token/setWebhook", payload) { root ->
                 root.optString("description", "وب‌هوک تلگرام ثبت شد")
@@ -87,13 +92,13 @@ class TelegramBotApiClient(
         }
     }
 
-    private fun normalizeToken(raw: String): String {
-        val trimmed = raw.trim()
-        return if (trimmed.startsWith("bot", ignoreCase = true) && trimmed.contains(":")) {
-            trimmed.removeRange(0, 3)
-        } else {
-            trimmed
+    internal fun normalizeToken(raw: String): String {
+        var cleaned = raw.trim().replace("\n", "").replace("\r", "").replace(" ", "")
+        cleaned = cleaned.removePrefix("https://api.telegram.org/")
+        if (cleaned.startsWith("bot", ignoreCase = true) && cleaned.contains(":")) {
+            cleaned = cleaned.removeRange(0, 3)
         }
+        return cleaned
     }
 
     private fun <T> executeTelegramCall(

@@ -20,12 +20,15 @@ import com.example.domain.model.CloudflareAccount
 import com.example.domain.model.CloudflareKvPair
 import com.example.domain.model.CloudflareWorkerSummary
 import com.example.domain.model.WebhookDiagnostic
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 data class MargoUiState(
@@ -46,6 +49,10 @@ data class MargoUiState(
     val isRunningDiagnostics: Boolean = false,
     val testConsoleOutput: String? = null,
     val isTestingConsole: Boolean = false,
+    val isRubikaBridgeActive: Boolean = false,
+    val rubikaBridgeStatus: String? = null,
+    val rubikaBridgeForwardedCount: Int = 0,
+    val rubikaBridgeOffsetId: String? = null,
     val kvKeys: List<String> = emptyList(),
     val selectedKvPair: CloudflareKvPair? = null,
     val isLoadingKv: Boolean = false,
@@ -66,6 +73,8 @@ class MargoViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _uiState = MutableStateFlow(MargoUiState())
     val uiState: StateFlow<MargoUiState> = _uiState.asStateFlow()
+
+    private var rubikaBridgeJob: Job? = null
 
     val templates: List<BotTemplate> = BotTemplateCatalog.allTemplates
 
@@ -260,18 +269,128 @@ class MargoViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun fetchWorkerLogs(workerUrl: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isTestingConsole = true) }
+            when (val res = repository.fetchWorkerLogs(workerUrl)) {
+                is ApiResult.Success -> _uiState.update {
+                    it.copy(isTestingConsole = false, testConsoleOutput = "📋 لاگ‌های زنده ورکر:\n${res.data}")
+                }
+                is ApiResult.Error -> _uiState.update {
+                    it.copy(isTestingConsole = false, testConsoleOutput = "❌ ${res.message}")
+                }
+            }
+        }
+    }
+
+    fun triggerWorkerRubikaPoll(workerUrl: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isTestingConsole = true) }
+            when (val res = repository.triggerWorkerRubikaPoll(workerUrl)) {
+                is ApiResult.Success -> _uiState.update {
+                    it.copy(isTestingConsole = false, testConsoleOutput = "🔄 نتیجه پولینگ از سرور کلادفلر:\n${res.data}")
+                }
+                is ApiResult.Error -> _uiState.update {
+                    it.copy(isTestingConsole = false, testConsoleOutput = "❌ ${res.message}")
+                }
+            }
+        }
+    }
+
+    fun pollRubikaOnce(bot: DeployedBotEntity) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isTestingConsole = true) }
+            when (val res = repository.pollRubikaAndForwardToWorker(bot, _uiState.value.rubikaBridgeOffsetId)) {
+                is ApiResult.Success -> {
+                    val (nextOffset, count) = res.data
+                    _uiState.update {
+                        it.copy(
+                            isTestingConsole = false,
+                            rubikaBridgeOffsetId = nextOffset.ifBlank { it.rubikaBridgeOffsetId },
+                            rubikaBridgeForwardedCount = it.rubikaBridgeForwardedCount + count,
+                            rubikaBridgeStatus = "✅ دریافت مستقیم روبیکا انجام شد ($count پیام جدید به ورکر ارسال شد)",
+                            testConsoleOutput = "✅ دریافت getUpdates از روبیکا انجام شد:\nتعداد پیام‌های پردازش‌شده: $count\nOffset: ${nextOffset.ifBlank { "-" }}"
+                        )
+                    }
+                }
+                is ApiResult.Error -> _uiState.update {
+                    it.copy(
+                        isTestingConsole = false,
+                        rubikaBridgeStatus = "❌ ${res.message}",
+                        testConsoleOutput = "❌ خطا در دریافت از روبیکا:\n${res.message}"
+                    )
+                }
+            }
+        }
+    }
+
+    fun toggleRubikaBridge(bot: DeployedBotEntity) {
+        if (_uiState.value.isRubikaBridgeActive) {
+            stopRubikaBridge()
+            return
+        }
+        rubikaBridgeJob?.cancel()
+        _uiState.update {
+            it.copy(
+                isRubikaBridgeActive = true,
+                rubikaBridgeStatus = "🔄 پل زنده روبیکا روشن شد؛ در انتظار پیام‌های جدید..."
+            )
+        }
+        rubikaBridgeJob = viewModelScope.launch {
+            while (isActive) {
+                when (val res = repository.pollRubikaAndForwardToWorker(bot, _uiState.value.rubikaBridgeOffsetId)) {
+                    is ApiResult.Success -> {
+                        val (nextOffset, count) = res.data
+                        _uiState.update {
+                            val total = it.rubikaBridgeForwardedCount + count
+                            it.copy(
+                                rubikaBridgeOffsetId = nextOffset.ifBlank { it.rubikaBridgeOffsetId },
+                                rubikaBridgeForwardedCount = total,
+                                rubikaBridgeStatus = if (count > 0) {
+                                    "✅ $count پیام جدید از روبیکا پردازش شد (مجموع: $total)"
+                                } else {
+                                    "🟢 متصل و فعال — در حال بررسی پیام‌های جدید روبیکا (ارسال‌شده: $total)"
+                                }
+                            )
+                        }
+                    }
+                    is ApiResult.Error -> {
+                        _uiState.update {
+                            it.copy(rubikaBridgeStatus = "⚠️ خطا در پل زنده: ${res.message}")
+                        }
+                    }
+                }
+                delay(2500L)
+            }
+        }
+    }
+
+    fun stopRubikaBridge() {
+        rubikaBridgeJob?.cancel()
+        rubikaBridgeJob = null
+        _uiState.update {
+            it.copy(
+                isRubikaBridgeActive = false,
+                rubikaBridgeStatus = if (it.rubikaBridgeForwardedCount > 0) {
+                    "پل زنده متوقف شد (مجموع پیام‌های پردازش‌شده: ${it.rubikaBridgeForwardedCount})"
+                } else null
+            )
+        }
+    }
+
     fun simulateRubikaWebhook(workerUrl: String, sampleText: String) {
         viewModelScope.launch {
             _uiState.update { it.copy(isTestingConsole = true) }
+            val msgId = System.currentTimeMillis()
             val payload = """
                 {
                   "update": {
                     "type": "NewMessage",
                     "chat_id": "b0TESTCHAT0001",
                     "new_message": {
-                      "message_id": 999999999,
+                      "message_id": $msgId,
                       "text": "${sampleText.replace("\"", "\\\"")}",
-                      "time": "1734000000",
+                      "time": "${msgId / 1000}",
                       "is_edited": false,
                       "sender_type": "User",
                       "sender_id": "u0TESTUSER0001"
@@ -290,11 +409,39 @@ class MargoViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun simulateTelegramWebhook(workerUrl: String, sampleText: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isTestingConsole = true) }
+            val msgId = System.currentTimeMillis() / 1000L
+            val payload = """
+                {
+                  "update_id": $msgId,
+                  "message": {
+                    "message_id": $msgId,
+                    "from": { "id": 100001, "is_bot": false, "first_name": "TestUser", "username": "margo_tester" },
+                    "chat": { "id": 100001, "first_name": "TestUser", "type": "private" },
+                    "date": $msgId,
+                    "text": "${sampleText.replace("\"", "\\\"")}"
+                  }
+                }
+            """.trimIndent()
+            when (val res = repository.cloudflareApi.sendWebhookSimulation(workerUrl, "/telegram", payload)) {
+                is ApiResult.Success -> _uiState.update {
+                    it.copy(isTestingConsole = false, testConsoleOutput = "✅ تست وب‌هوک تلگرام موفق بود:\n${res.data}")
+                }
+                is ApiResult.Error -> _uiState.update {
+                    it.copy(isTestingConsole = false, testConsoleOutput = "❌ ${res.message}")
+                }
+            }
+        }
+    }
+
     fun sendDirectTestMessage(platform: BotPlatform, token: String, chatId: String, text: String) {
         viewModelScope.launch {
             _uiState.update { it.copy(isTestingConsole = true) }
+            val workerUrl = deployedBots.value.firstOrNull { it.telegramToken == token }?.workerUrl.orEmpty()
             val res = when (platform) {
-                BotPlatform.TELEGRAM -> repository.telegramApi.sendTestMessage(token, chatId, text)
+                BotPlatform.TELEGRAM -> repository.sendTelegramMessageWithFallback(workerUrl, token, chatId, text)
                 BotPlatform.RUBIKA -> repository.rubikaApi.sendTestMessage(token, chatId, text)
                 BotPlatform.DUAL -> ApiResult.Error("پلتفرم تلگرام یا روبیکا را انتخاب کنید.")
             }
@@ -321,6 +468,16 @@ class MargoViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
         }
+    }
+
+    fun upgradeBotFromLatestTemplate(bot: DeployedBotEntity) {
+        val freshScript = BotTemplateCatalog.generateWorkerScript(bot.templateId, bot.displayName)
+        redeployEditedScript(bot, freshScript)
+    }
+
+    override fun onCleared() {
+        rubikaBridgeJob?.cancel()
+        super.onCleared()
     }
 
     fun fetchScriptFromCloudflare(bot: DeployedBotEntity, onLoaded: (String) -> Unit) {

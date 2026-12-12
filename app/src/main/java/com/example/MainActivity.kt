@@ -263,7 +263,13 @@ fun MargoApp(viewModel: MargoViewModel = viewModel()) {
                                         onRepairWebhooks = viewModel::repairWebhooks,
                                         onCheckDiagnostics = viewModel::checkBotDiagnostics,
                                         onPingWorker = viewModel::pingWorker,
+                                        onFetchWorkerLogs = viewModel::fetchWorkerLogs,
+                                        onTriggerWorkerRubikaPoll = viewModel::triggerWorkerRubikaPoll,
+                                        onPollRubikaOnce = viewModel::pollRubikaOnce,
+                                        onToggleRubikaBridge = viewModel::toggleRubikaBridge,
+                                        onStopRubikaBridge = viewModel::stopRubikaBridge,
                                         onSimulateRubikaWebhook = viewModel::simulateRubikaWebhook,
+                                        onSimulateTelegramWebhook = viewModel::simulateTelegramWebhook,
                                         onSendTestMessage = viewModel::sendDirectTestMessage,
                                         onLoadKvKeys = viewModel::loadKvKeys,
                                         onReadKvKey = viewModel::readKvKey,
@@ -271,6 +277,7 @@ fun MargoApp(viewModel: MargoViewModel = viewModel()) {
                                         onDeleteKvKey = viewModel::deleteKvKey,
                                         onFetchRemoteScript = viewModel::fetchScriptFromCloudflare,
                                         onRedeployScript = viewModel::redeployEditedScript,
+                                        onUpgradeFromTemplate = viewModel::upgradeBotFromLatestTemplate,
                                         onDeleteBot = { b, remote ->
                                             viewModel.deleteBot(b, remote) {
                                                 navController.popBackStack()
