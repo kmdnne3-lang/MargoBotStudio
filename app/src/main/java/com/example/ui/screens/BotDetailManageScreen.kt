@@ -55,15 +55,18 @@ import com.example.ui.viewmodel.MargoUiState
 fun BotDetailManageScreen(
     bot: DeployedBotEntity,
     uiState: MargoUiState,
+    autoRubikaBridgeEnabled: Boolean,
     initialTab: Int = 0,
     onBack: () -> Unit,
     onResetManageState: () -> Unit,
+    onToggleAutoRubikaBridge: (Boolean) -> Unit,
     onToggleWorkerActive: (DeployedBotEntity, Boolean) -> Unit,
     onRepairWebhooks: (DeployedBotEntity) -> Unit,
     onCheckDiagnostics: (DeployedBotEntity) -> Unit,
     onPingWorker: (String) -> Unit,
     onFetchWorkerLogs: (String) -> Unit,
     onRefreshStructuredLogs: (String) -> Unit,
+    onClearStructuredLogs: (String) -> Unit,
     onLoadContentManager: (DeployedBotEntity) -> Unit,
     onAddStoreProduct: (DeployedBotEntity, String, String, String) -> Unit,
     onDeleteStoreProduct: (DeployedBotEntity, String) -> Unit,
@@ -73,6 +76,15 @@ fun BotDetailManageScreen(
     onDeleteAutoRule: (DeployedBotEntity, String) -> Unit,
     onClearAnonQueue: (DeployedBotEntity) -> Unit,
     onSendMessageOrBroadcast: (DeployedBotEntity, String, String, BotPlatform?) -> Unit,
+    onAddAiPlan: (DeployedBotEntity, String, String, Int, Int, Boolean) -> Unit,
+    onDeleteAiPlan: (DeployedBotEntity, String) -> Unit,
+    onApproveAiOrder: (DeployedBotEntity, String, Boolean) -> Unit,
+    onGrantAiCredits: (DeployedBotEntity, String, Int, Int, Boolean) -> Unit,
+    onDeleteUploadedFile: (DeployedBotEntity, String) -> Unit,
+    onInspectReceipt: (DeployedBotEntity, String, String) -> Unit,
+    onClearReceiptUrl: () -> Unit,
+    onTestAndSaveRateApi: (DeployedBotEntity, String, String, Boolean) -> Unit,
+    onSaveQuickExtraConfig: (DeployedBotEntity, Map<String, String>) -> Unit,
     onVerifyToken: (BotPlatform, String) -> Unit,
     onUpdateBotSettings: (
         DeployedBotEntity,
@@ -234,6 +246,8 @@ fun BotDetailManageScreen(
                     0 -> BotOverviewTab(
                         bot = bot,
                         uiState = uiState,
+                        autoRubikaBridgeEnabled = autoRubikaBridgeEnabled,
+                        onToggleAutoRubikaBridge = onToggleAutoRubikaBridge,
                         onToggleWorkerActive = { enabled -> onToggleWorkerActive(bot, enabled) },
                         onRepairWebhooks = { onRepairWebhooks(bot) },
                         onCheckDiagnostics = { onCheckDiagnostics(bot) },
@@ -246,6 +260,7 @@ fun BotDetailManageScreen(
                         uiState = uiState,
                         onRefreshAll = { onLoadContentManager(bot) },
                         onRefreshLogs = { onRefreshStructuredLogs(bot.workerUrl) },
+                        onClearLogs = { onClearStructuredLogs(bot.workerUrl) },
                         onAddProduct = { n, p, d -> onAddStoreProduct(bot, n, p, d) },
                         onDeleteProduct = { pid -> onDeleteStoreProduct(bot, pid) },
                         onUpdateOrderStatus = { oid, st -> onUpdateOrderStatus(bot, oid, st) },
@@ -255,7 +270,22 @@ fun BotDetailManageScreen(
                         onClearAnonQueue = { onClearAnonQueue(bot) },
                         onSendMessageOrBroadcast = { msg, cid, plat ->
                             onSendMessageOrBroadcast(bot, msg, cid, plat)
-                        }
+                        },
+                        onAddAiPlan = { name, price, credits, days, unlimited ->
+                            onAddAiPlan(bot, name, price, credits, days, unlimited)
+                        },
+                        onDeleteAiPlan = { pid -> onDeleteAiPlan(bot, pid) },
+                        onApproveAiOrder = { oid, approve -> onApproveAiOrder(bot, oid, approve) },
+                        onGrantAiCredits = { uid, credits, days, unlimited ->
+                            onGrantAiCredits(bot, uid, credits, days, unlimited)
+                        },
+                        onDeleteUploadedFile = { code -> onDeleteUploadedFile(bot, code) },
+                        onInspectReceipt = { plat, fid -> onInspectReceipt(bot, plat, fid) },
+                        onClearReceiptUrl = onClearReceiptUrl,
+                        onTestAndSaveRateApi = { url, fallback, save ->
+                            onTestAndSaveRateApi(bot, url, fallback, save)
+                        },
+                        onSaveQuickExtraConfig = { updates -> onSaveQuickExtraConfig(bot, updates) }
                     )
                     2 -> BotSettingsEditTab(
                         bot = bot,

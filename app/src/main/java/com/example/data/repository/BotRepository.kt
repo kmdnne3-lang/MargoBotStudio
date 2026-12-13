@@ -9,12 +9,16 @@ import com.example.data.network.RubikaBotApiClient
 import com.example.data.network.TelegramBotApiClient
 import com.example.data.templates.BotTemplateCatalog
 import com.example.domain.model.ApiResult
+import com.example.domain.model.BotAiOrder
+import com.example.domain.model.BotAiPlan
+import com.example.domain.model.BotAiUserSummary
 import com.example.domain.model.BotBroadcastUser
 import com.example.domain.model.BotIdentity
 import com.example.domain.model.BotPlatform
 import com.example.domain.model.BotStoreOrder
 import com.example.domain.model.BotStoreProduct
 import com.example.domain.model.BotSupportTicket
+import com.example.domain.model.BotUploadedFile
 import com.example.domain.model.CloudflareAccount
 import com.example.domain.model.CloudflareKvPair
 import com.example.domain.model.CloudflareWorkerSummary
@@ -141,6 +145,10 @@ class BotRepository(
         credentialsStore.setDarkTheme(enabled)
     }
 
+    suspend fun setAutoRubikaBridge(enabled: Boolean) {
+        credentialsStore.setAutoRubikaBridge(enabled)
+    }
+
     suspend fun clearCloudflareCredentials() {
         credentialsStore.clearCredentials()
     }
@@ -265,8 +273,8 @@ class BotRepository(
             if (request.aiApiKey.isNotBlank()) put("AI_API_KEY", request.aiApiKey.trim())
         }
 
-        val useCfAiBinding = template.usesAiBinding &&
-            (request.extraConfig["AI_PROVIDER"]?.lowercase() ?: "cf") == "cf"
+        val aiPref = request.extraConfig["AI_PROVIDER"]?.lowercase() ?: "auto"
+        val useCfAiBinding = template.usesAiBinding && (aiPref == "cf" || aiPref == "auto" || aiPref.isBlank())
 
         var uploadRes = cloudflareApi.uploadModuleWorker(
             apiToken = creds.apiToken,
@@ -653,7 +661,7 @@ class BotRepository(
         if (bot.rubikaToken.isBlank()) {
             return ApiResult.Error("توکن ربات روبیکا ثبت نشده است.")
         }
-        val res = rubikaApi.clearWebhookEndpoints(bot.rubikaToken)
+        val res = rubikaApi.clearWebhookEndpoints(bot.rubikaToken, bot.workerUrl)
         if (res is ApiResult.Success) {
             botDao.upsert(
                 bot.copy(
@@ -691,8 +699,16 @@ class BotRepository(
                                 if (method.isNotBlank()) {
                                     var execRes = rubikaApi.executeRawMethod(bot.rubikaToken, method, payload)
                                     if (execRes is ApiResult.Error && method == "sendMessage" && payload.has("inline_keypad")) {
+                                        val chatOnlyPayload = JSONObject(payload.toString()).apply {
+                                            remove("inline_keypad")
+                                        }
+                                        execRes = rubikaApi.executeRawMethod(bot.rubikaToken, method, chatOnlyPayload)
+                                    }
+                                    if (execRes is ApiResult.Error && method == "sendMessage" && payload.has("chat_keypad")) {
                                         val plainPayload = JSONObject(payload.toString()).apply {
                                             remove("inline_keypad")
+                                            remove("chat_keypad")
+                                            remove("chat_keypad_type")
                                         }
                                         execRes = rubikaApi.executeRawMethod(bot.rubikaToken, method, plainPayload)
                                     }
@@ -981,7 +997,10 @@ class BotRepository(
                                     total = o.opt("total")?.toString().orEmpty(),
                                     status = o.optString("status", "در انتظار بررسی"),
                                     createdAt = o.optString("createdAt"),
-                                    itemsSummary = summary
+                                    itemsSummary = summary,
+                                    receiptText = o.optString("receiptText"),
+                                    receiptFileId = o.optString("receiptFileId"),
+                                    receiptPlatform = o.optString("receiptPlatform", o.optString("platform"))
                                 )
                             )
                         }
@@ -1141,6 +1160,332 @@ class BotRepository(
                 ApiResult.Success(list)
             }
         }
+    }
+
+    suspend fun loadAiPlans(namespaceId: String): ApiResult<List<BotAiPlan>> {
+        return when (val res = readKvValue(namespaceId, "ai_plans")) {
+            is ApiResult.Error -> {
+                if (res.code == 404) {
+                    ApiResult.Success(
+                        listOf(
+                            BotAiPlan("vip_50", "بسته ۵۰ پیام هوشمند", "49000", 50, 30, false),
+                            BotAiPlan("vip_200", "بسته ۲۰۰ پیام حرفه‌ای", "129000", 200, 30, false),
+                            BotAiPlan("vip_unlim", "اشتراک VIP نامحدود ماهانه", "249000", 99999, 30, true)
+                        )
+                    )
+                } else res
+            }
+            is ApiResult.Success -> {
+                val list = runCatching {
+                    val arr = JSONArray(res.data.value)
+                    buildList {
+                        for (i in 0 until arr.length()) {
+                            val o = arr.optJSONObject(i) ?: continue
+                            add(
+                                BotAiPlan(
+                                    id = o.optString("id"),
+                                    name = o.optString("name"),
+                                    price = o.opt("price")?.toString().orEmpty(),
+                                    credits = o.optInt("credits", 50),
+                                    days = o.optInt("days", 30),
+                                    unlimited = o.optBoolean("unlimited", false)
+                                )
+                            )
+                        }
+                    }
+                }.getOrDefault(emptyList())
+                ApiResult.Success(list)
+            }
+        }
+    }
+
+    suspend fun saveAiPlans(namespaceId: String, plans: List<BotAiPlan>): ApiResult<Unit> {
+        val arr = JSONArray()
+        plans.forEach { p ->
+            arr.put(
+                JSONObject()
+                    .put("id", p.id)
+                    .put("name", p.name)
+                    .put("price", p.price)
+                    .put("credits", p.credits)
+                    .put("days", p.days)
+                    .put("unlimited", p.unlimited)
+            )
+        }
+        return writeKvValue(namespaceId, "ai_plans", arr.toString())
+    }
+
+    suspend fun loadAiOrders(namespaceId: String): ApiResult<List<BotAiOrder>> {
+        return when (val res = readKvValue(namespaceId, "ai_orders")) {
+            is ApiResult.Error -> if (res.code == 404) ApiResult.Success(emptyList()) else res
+            is ApiResult.Success -> {
+                val list = runCatching {
+                    val arr = JSONArray(res.data.value)
+                    buildList {
+                        for (i in 0 until arr.length()) {
+                            val o = arr.optJSONObject(i) ?: continue
+                            add(
+                                BotAiOrder(
+                                    id = o.optString("id"),
+                                    userId = o.optString("userId"),
+                                    chatId = o.optString("chatId"),
+                                    platform = o.optString("platform"),
+                                    planId = o.optString("planId"),
+                                    planName = o.optString("planName"),
+                                    price = o.opt("price")?.toString().orEmpty(),
+                                    credits = o.optInt("credits", 50),
+                                    days = o.optInt("days", 30),
+                                    unlimited = o.optBoolean("unlimited", false),
+                                    receiptText = o.optString("receiptText"),
+                                    receiptFileId = o.optString("receiptFileId"),
+                                    receiptPlatform = o.optString("receiptPlatform", o.optString("platform")),
+                                    status = o.optString("status", "در انتظار تایید"),
+                                    createdAt = o.optString("createdAt")
+                                )
+                            )
+                        }
+                    }
+                }.getOrDefault(emptyList())
+                ApiResult.Success(list)
+            }
+        }
+    }
+
+    suspend fun loadAiUsers(namespaceId: String): ApiResult<List<BotAiUserSummary>> {
+        return when (val res = readKvValue(namespaceId, "ai_users_list")) {
+            is ApiResult.Error -> if (res.code == 404) ApiResult.Success(emptyList()) else res
+            is ApiResult.Success -> {
+                val list = runCatching {
+                    val arr = JSONArray(res.data.value)
+                    buildList {
+                        for (i in 0 until arr.length()) {
+                            val o = arr.optJSONObject(i) ?: continue
+                            add(
+                                BotAiUserSummary(
+                                    userId = o.optString("userId"),
+                                    chatId = o.optString("chatId"),
+                                    platform = o.optString("platform"),
+                                    credits = o.optInt("credits", 0),
+                                    isVip = o.optBoolean("isVip", false),
+                                    vipUntil = o.optLong("vipUntil", 0L),
+                                    unlimited = o.optBoolean("unlimited", false),
+                                    usedCount = o.optInt("usedCount", 0)
+                                )
+                            )
+                        }
+                    }
+                }.getOrDefault(emptyList())
+                ApiResult.Success(list)
+            }
+        }
+    }
+
+    suspend fun approveOrRejectAiOrder(
+        bot: DeployedBotEntity,
+        orderId: String,
+        approve: Boolean
+    ): ApiResult<String> {
+        val nsRes = ensureKvNamespaceForBot(bot)
+        if (nsRes is ApiResult.Error) return nsRes
+        val nsId = (nsRes as ApiResult.Success).data
+        val rawRes = readKvValue(nsId, "ai_orders")
+        if (rawRes is ApiResult.Error) return rawRes
+        val arr = JSONArray((rawRes as ApiResult.Success).data.value)
+        var targetObj: JSONObject? = null
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            if (o.optString("id") == orderId) {
+                targetObj = o
+                break
+            }
+        }
+        val ord = targetObj ?: return ApiResult.Error("سفارش اشتراک $orderId یافت نشد.")
+        val userId = ord.optString("userId")
+        val chatId = ord.optString("chatId")
+        val platformStr = ord.optString("platform")
+        val planName = ord.optString("planName")
+
+        if (approve) {
+            val addCredits = ord.optInt("credits", 50)
+            val days = ord.optInt("days", 30)
+            val unlimited = ord.optBoolean("unlimited", false)
+            grantManualAiCredits(bot, userId, chatId, platformStr, addCredits, days, unlimited)
+            ord.put("status", "تایید شد")
+        } else {
+            ord.put("status", "رد شد")
+        }
+        val saveOrd = writeKvValue(nsId, "ai_orders", arr.toString())
+        if (saveOrd is ApiResult.Error) return saveOrd
+
+        if (chatId.isNotBlank()) {
+            val plat = if (platformStr.equals("rubika", true)) BotPlatform.RUBIKA else BotPlatform.TELEGRAM
+            val msg = if (approve) {
+                "🎉 پرداخت شما تایید شد و اشتراک «$planName» روی حساب هوش مصنوعی شما فعال گردید!"
+            } else {
+                "❌ رسید ارسالی برای سفارش $orderId تایید نشد. در صورت نیاز دوباره ارسال کنید."
+            }
+            sendBotMessage(bot, plat, chatId, msg)
+        }
+        return ApiResult.Success(
+            if (approve) "اشتراک $orderId تایید و اعتبار کاربر شارژ شد." else "سفارش $orderId رد شد و به کاربر اطلاع داده شد."
+        )
+    }
+
+    suspend fun grantManualAiCredits(
+        bot: DeployedBotEntity,
+        userId: String,
+        chatId: String = userId,
+        platformStr: String = bot.platformName.lowercase(),
+        addCredits: Int,
+        vipDays: Int,
+        unlimited: Boolean
+    ): ApiResult<String> {
+        val nsRes = ensureKvNamespaceForBot(bot)
+        if (nsRes is ApiResult.Error) return nsRes
+        val nsId = (nsRes as ApiResult.Success).data
+        val userKey = "ai_user_$userId"
+        val curObj = when (val r = readKvValue(nsId, userKey)) {
+            is ApiResult.Success -> runCatching { JSONObject(r.data.value) }.getOrNull() ?: JSONObject()
+            is ApiResult.Error -> JSONObject()
+        }
+        val now = System.currentTimeMillis()
+        val nextCredits = (curObj.optInt("credits", 0) + addCredits).coerceAtLeast(0)
+        val baseUntil = maxOf(now, curObj.optLong("vipUntil", 0L))
+        val nextUntil = if (vipDays > 0) baseUntil + vipDays * 86400000L else curObj.optLong("vipUntil", 0L)
+        val nextObj = JSONObject()
+            .put("userId", userId)
+            .put("chatId", curObj.optString("chatId", chatId).ifBlank { chatId })
+            .put("platform", curObj.optString("platform", platformStr).ifBlank { platformStr })
+            .put("credits", nextCredits)
+            .put("isVip", curObj.optBoolean("isVip", false) || vipDays > 0 || unlimited)
+            .put("vipUntil", nextUntil)
+            .put("unlimited", curObj.optBoolean("unlimited", false) || unlimited)
+            .put("usedCount", curObj.optInt("usedCount", 0))
+            .put("updatedAt", java.time.Instant.now().toString())
+        val saveUser = writeKvValue(nsId, userKey, nextObj.toString())
+        if (saveUser is ApiResult.Error) return saveUser
+
+        val listArr = when (val dr = readKvValue(nsId, "ai_users_list")) {
+            is ApiResult.Success -> runCatching { JSONArray(dr.data.value) }.getOrNull() ?: JSONArray()
+            is ApiResult.Error -> JSONArray()
+        }
+        val nextList = JSONArray().apply {
+            put(nextObj)
+            for (i in 0 until listArr.length()) {
+                val item = listArr.optJSONObject(i) ?: continue
+                if (item.optString("userId") != userId) put(item)
+            }
+        }
+        writeKvValue(nsId, "ai_users_list", nextList.toString())
+        return ApiResult.Success("اعتبار کاربر $userId به $nextCredits پیام بروزرسانی شد.")
+    }
+
+    suspend fun loadUploadedFiles(namespaceId: String): ApiResult<List<BotUploadedFile>> {
+        return when (val res = readKvValue(namespaceId, "uploaded_files_list")) {
+            is ApiResult.Error -> if (res.code == 404) ApiResult.Success(emptyList()) else res
+            is ApiResult.Success -> {
+                val list = runCatching {
+                    val arr = JSONArray(res.data.value)
+                    buildList {
+                        for (i in 0 until arr.length()) {
+                            val o = arr.optJSONObject(i) ?: continue
+                            add(
+                                BotUploadedFile(
+                                    code = o.optString("code"),
+                                    fileId = o.optString("fileId"),
+                                    fileType = o.optString("fileType", "document"),
+                                    name = o.optString("name"),
+                                    platform = o.optString("platform"),
+                                    downloads = o.optInt("downloads", 0),
+                                    uploadedAt = o.optLong("uploadedAt", 0L)
+                                )
+                            )
+                        }
+                    }
+                }.getOrDefault(emptyList())
+                ApiResult.Success(list)
+            }
+        }
+    }
+
+    suspend fun deleteUploadedFile(namespaceId: String, code: String): ApiResult<Unit> {
+        deleteKvKey(namespaceId, "file_$code")
+        val cur = (loadUploadedFiles(namespaceId) as? ApiResult.Success)?.data ?: emptyList()
+        val arr = JSONArray()
+        cur.filterNot { it.code == code }.forEach { f ->
+            arr.put(
+                JSONObject()
+                    .put("code", f.code)
+                    .put("fileId", f.fileId)
+                    .put("fileType", f.fileType)
+                    .put("name", f.name)
+                    .put("platform", f.platform)
+                    .put("downloads", f.downloads)
+                    .put("uploadedAt", f.uploadedAt)
+            )
+        }
+        return writeKvValue(namespaceId, "uploaded_files_list", arr.toString())
+    }
+
+    suspend fun resolveMediaFileUrl(
+        bot: DeployedBotEntity,
+        platform: String,
+        fileId: String
+    ): ApiResult<String> {
+        if (fileId.isBlank()) return ApiResult.Error("فایل ضمیمه‌ای برای این رسید ثبت نشده است.")
+        if (platform.equals("rubika", true)) {
+            return rubikaApi.getFileDownloadUrl(bot.rubikaToken, fileId)
+        }
+        val direct = telegramApi.getFileDownloadUrl(bot.telegramToken, fileId)
+        if (direct is ApiResult.Success) return direct
+        if (bot.workerUrl.isNotBlank() && bot.telegramToken.isNotBlank()) {
+            val cleanTok = telegramApi.normalizeToken(bot.telegramToken)
+            val proxied = cloudflareApi.callWorkerTelegramAdmin(
+                bot.workerUrl,
+                cleanTok,
+                "getFile",
+                JSONObject().put("file_id", fileId)
+            )
+            if (proxied is ApiResult.Success) {
+                val path = proxied.data.optJSONObject("result")?.optString("file_path").orEmpty()
+                if (path.isNotBlank()) {
+                    return ApiResult.Success("https://api.telegram.org/file/bot$cleanTok/$path")
+                }
+            }
+        }
+        return direct
+    }
+
+    suspend fun testCustomRateApiUrl(url: String): ApiResult<String> {
+        val clean = url.trim()
+        if (!clean.startsWith("http")) return ApiResult.Error("آدرس API باید با http یا https شروع شود.")
+        return cloudflareApi.pingWorkerHealth(clean)
+    }
+
+    suspend fun clearWorkerLogs(workerUrl: String): ApiResult<String> =
+        cloudflareApi.pingWorkerHealth("${workerUrl.trim().trimEnd('/')}/logs?clear=1")
+
+    suspend fun updateBotExtraConfigAndRedeploy(
+        bot: DeployedBotEntity,
+        updates: Map<String, String>
+    ): DeployBotOutcome {
+        val extraMap = linkedMapOf<String, String>()
+        runCatching {
+            val obj = JSONObject(bot.extraConfigJson)
+            obj.keys().forEach { k -> extraMap[k] = obj.optString(k) }
+        }
+        updates.forEach { (k, v) -> extraMap[k] = v }
+        return updateBotConfigAndRedeploy(
+            bot = bot,
+            displayName = bot.displayName,
+            platform = bot.platform,
+            telegramToken = bot.telegramToken,
+            rubikaToken = bot.rubikaToken,
+            adminChatId = bot.adminChatId,
+            aiApiKey = bot.aiApiKey,
+            extraConfig = extraMap,
+            regenerateTemplateScript = bot.templateId != "custom_worker"
+        )
     }
 
     suspend fun listKvKeys(namespaceId: String): ApiResult<List<String>> {

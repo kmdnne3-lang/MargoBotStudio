@@ -43,6 +43,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -73,6 +74,8 @@ fun MyBotsScreen(
     bots: List<DeployedBotEntity>,
     uiState: MargoUiState,
     cfConnected: Boolean,
+    autoRubikaBridgeEnabled: Boolean,
+    onToggleAutoRubikaBridge: (Boolean) -> Unit,
     onSelectBot: (String, Int) -> Unit,
     onToggleRubikaBridge: (DeployedBotEntity) -> Unit,
     onRepairWebhooks: (DeployedBotEntity) -> Unit,
@@ -185,7 +188,51 @@ fun MyBotsScreen(
                 }
             }
 
-            if (uiState.isRubikaBridgeActive) {
+            val hasRubikaBots = remember(bots) { bots.any { it.rubikaToken.isNotBlank() } }
+            if (hasRubikaBots) {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    shape = MaterialTheme.shapes.medium,
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (uiState.isAutoBridgeRunning) SuccessGreen.copy(alpha = 0.12f)
+                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                    ),
+                    border = BorderStroke(
+                        1.dp,
+                        if (uiState.isAutoBridgeRunning) SuccessGreen else MaterialTheme.colorScheme.outline
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "پل زنده خودکار همیشگی روبیکا",
+                                    style = MaterialTheme.typography.titleSmall
+                                )
+                                Text(
+                                    text = uiState.rubikaBridgeStatus ?: if (autoRubikaBridgeEnabled) "آماده اتصال خودکار برای تمام ربات‌های روبیکا" else "حالت خودکار غیرفعال است",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = autoRubikaBridgeEnabled,
+                                onCheckedChange = onToggleAutoRubikaBridge,
+                                modifier = Modifier.testTag("my_bots_auto_bridge_switch")
+                            )
+                        }
+                    }
+                }
+            } else if (uiState.isRubikaBridgeActive) {
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -255,7 +302,7 @@ fun MyBotsScreen(
                         val tplTitle = remember(bot.templateId) {
                             BotTemplateCatalog.findById(bot.templateId).titleFa
                         }
-                        val bridgeRunningHere = uiState.isRubikaBridgeActive && uiState.rubikaBridgeBotId == bot.id
+                        val bridgeRunningHere = uiState.isAutoBridgeRunning || (uiState.isRubikaBridgeActive && uiState.rubikaBridgeBotId == bot.id)
                         val handles = buildList {
                             if (bot.telegramUsername.isNotBlank()) add("@${bot.telegramUsername}")
                             if (bot.rubikaUsername.isNotBlank()) add("@${bot.rubikaUsername}")

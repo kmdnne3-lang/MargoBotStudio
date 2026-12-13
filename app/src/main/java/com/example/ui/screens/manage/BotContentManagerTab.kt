@@ -64,6 +64,7 @@ fun BotContentManagerTab(
     uiState: MargoUiState,
     onRefreshAll: () -> Unit,
     onRefreshLogs: () -> Unit,
+    onClearLogs: () -> Unit,
     onAddProduct: (String, String, String) -> Unit,
     onDeleteProduct: (String) -> Unit,
     onUpdateOrderStatus: (String, String) -> Unit,
@@ -71,7 +72,16 @@ fun BotContentManagerTab(
     onAddAutoRule: (String, String) -> Unit,
     onDeleteAutoRule: (String) -> Unit,
     onClearAnonQueue: () -> Unit,
-    onSendMessageOrBroadcast: (String, String, BotPlatform?) -> Unit
+    onSendMessageOrBroadcast: (String, String, BotPlatform?) -> Unit,
+    onAddAiPlan: (String, String, Int, Int, Boolean) -> Unit,
+    onDeleteAiPlan: (String) -> Unit,
+    onApproveAiOrder: (String, Boolean) -> Unit,
+    onGrantAiCredits: (String, Int, Int, Boolean) -> Unit,
+    onDeleteUploadedFile: (String) -> Unit,
+    onInspectReceipt: (String, String) -> Unit,
+    onClearReceiptUrl: () -> Unit,
+    onTestAndSaveRateApi: (String, String, Boolean) -> Unit,
+    onSaveQuickExtraConfig: (Map<String, String>) -> Unit
 ) {
     var broadcastMsg by remember { mutableStateOf("") }
     var targetChatInput by remember { mutableStateOf("") }
@@ -84,7 +94,20 @@ fun BotContentManagerTab(
     var ruleKeyword by remember { mutableStateOf("") }
     var ruleReply by remember { mutableStateOf("") }
 
+    var logFilterLevel by remember { mutableStateOf("all") }
+    val displayedLogs = remember(uiState.structuredLogs, logFilterLevel) {
+        if (logFilterLevel == "all") uiState.structuredLogs
+        else uiState.structuredLogs.filter { it.level.equals(logFilterLevel, ignoreCase = true) }
+    }
+
     val ticketReplies = remember(bot.id) { mutableStateMapOf<String, String>() }
+
+    uiState.resolvedReceiptUrl?.let { mediaUrl ->
+        ReceiptMediaDialog(
+            url = mediaUrl,
+            onDismiss = onClearReceiptUrl
+        )
+    }
 
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
@@ -131,6 +154,54 @@ fun BotContentManagerTab(
                             .padding(12.dp)
                     )
                 }
+            }
+        }
+
+        // Template-specific manager: AI Assistant VIP & Quotas
+        if (bot.templateId == "ai_assistant") {
+            item {
+                AiAssistantManagerPanel(
+                    bot = bot,
+                    uiState = uiState,
+                    onAddAiPlan = onAddAiPlan,
+                    onDeleteAiPlan = onDeleteAiPlan,
+                    onApproveAiOrder = onApproveAiOrder,
+                    onGrantAiCredits = onGrantAiCredits,
+                    onInspectReceipt = onInspectReceipt
+                )
+            }
+        }
+
+        // Template-specific manager: File Uploader
+        if (bot.templateId == "file_uploader") {
+            item {
+                FileUploaderManagerPanel(
+                    bot = bot,
+                    uiState = uiState,
+                    onDeleteFile = onDeleteUploadedFile
+                )
+            }
+        }
+
+        // Template-specific manager: Currency & Crypto Custom API
+        if (bot.templateId == "currency_crypto") {
+            item {
+                CurrencyCryptoApiPanel(
+                    bot = bot,
+                    uiState = uiState,
+                    onTestRateApi = onTestAndSaveRateApi
+                )
+            }
+        }
+
+        // Template-specific manager: Group Guard Rules
+        if (bot.templateId == "group_guard") {
+            item {
+                GroupGuardManagerPanel(
+                    bot = bot,
+                    uiState = uiState,
+                    onSaveConfig = onSaveQuickExtraConfig
+                )
             }
         }
 
@@ -226,39 +297,17 @@ fun BotContentManagerTab(
                         modifier = Modifier.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text("سفارش‌های ثبت‌شده (${uiState.storeOrders.size})", style = MaterialTheme.typography.titleSmall)
+                        Text("سفارش‌های ثبت‌شده و رسیدها (${uiState.storeOrders.size})", style = MaterialTheme.typography.titleSmall)
                         if (uiState.storeOrders.isEmpty()) {
                             Text("هنوز سفارشی ثبت نشده است.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         } else {
                             uiState.storeOrders.forEach { ord ->
-                                Surface(
-                                    color = MaterialTheme.colorScheme.surfaceVariant,
-                                    shape = RoundedCornerShape(10.dp)
-                                ) {
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(10.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Text("${ord.id} | ${ord.total} ت | ${ord.status}", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
-                                        if (ord.itemsSummary.isNotBlank()) {
-                                            Text("اقلام: ${ord.itemsSummary}", style = MaterialTheme.typography.bodySmall)
-                                        }
-                                        Text("کاربر: ${ord.userId} (${ord.platform})", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            listOf("تایید شد", "ارسال شد", "لغو شد").forEach { st ->
-                                                OutlinedButton(
-                                                    onClick = { onUpdateOrderStatus(ord.id, st) },
-                                                    enabled = !uiState.isManagingContent,
-                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                                                ) {
-                                                    Text(st, style = MaterialTheme.typography.labelSmall)
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                                StoreOrderReceiptItemCard(
+                                    order = ord,
+                                    isManagingContent = uiState.isManagingContent,
+                                    onInspectReceipt = onInspectReceipt,
+                                    onUpdateOrderStatus = onUpdateOrderStatus
+                                )
                             }
                         }
                     }
@@ -489,34 +538,67 @@ fun BotContentManagerTab(
 
         // Structured Worker Logs
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Icon(Icons.Rounded.History, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Text("لاگ رویدادهای اخیر (${uiState.structuredLogs.size})", style = MaterialTheme.typography.titleSmall)
-                }
-                OutlinedButton(
-                    onClick = onRefreshLogs,
-                    enabled = !uiState.isLoadingLogs
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("بروزرسانی لاگ")
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(Icons.Rounded.History, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Text("لاگ رویدادهای اخیر (${displayedLogs.size})", style = MaterialTheme.typography.titleSmall)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedButton(
+                            onClick = onClearLogs,
+                            enabled = !uiState.isLoadingLogs && uiState.structuredLogs.isNotEmpty(),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.testTag("clear_logs_btn")
+                        ) {
+                            Text("پاک کردن لاگ", color = ErrorRed, style = MaterialTheme.typography.labelSmall)
+                        }
+                        OutlinedButton(
+                            onClick = onRefreshLogs,
+                            enabled = !uiState.isLoadingLogs,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.testTag("refresh_logs_btn")
+                        ) {
+                            Text("بروزرسانی", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf(
+                        "all" to "همه (${uiState.structuredLogs.size})",
+                        "error" to "خطا (${uiState.structuredLogs.count { it.level.equals("error", true) }})",
+                        "warn" to "هشدار (${uiState.structuredLogs.count { it.level.equals("warn", true) }})",
+                        "info" to "اطلاعات (${uiState.structuredLogs.count { it.level.equals("info", true) }})"
+                    ).forEach { (key, label) ->
+                        FilterChip(
+                            selected = logFilterLevel == key,
+                            onClick = { logFilterLevel = key },
+                            label = { Text(label, style = MaterialTheme.typography.labelSmall) },
+                            modifier = Modifier.testTag("log_filter_$key")
+                        )
+                    }
                 }
             }
         }
 
-        if (uiState.structuredLogs.isEmpty() && !uiState.isLoadingLogs) {
+        if (displayedLogs.isEmpty() && !uiState.isLoadingLogs) {
             item {
                 Text(
-                    text = "هنوز رویدادی در ورکر ثبت نشده است.",
+                    text = if (uiState.structuredLogs.isEmpty()) "هنوز رویدادی در ورکر ثبت نشده است." else "لاگی در این فیلتر وجود ندارد.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         } else {
-            items(uiState.structuredLogs) { log ->
+            items(displayedLogs) { log ->
                 val accent = when (log.level.lowercase()) {
                     "error" -> ErrorRed
                     "warn" -> CloudflareOrange

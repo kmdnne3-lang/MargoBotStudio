@@ -109,7 +109,58 @@ data class BotStoreOrder(
     val total: String,
     val status: String,
     val createdAt: String,
-    val itemsSummary: String
+    val itemsSummary: String,
+    val receiptText: String = "",
+    val receiptFileId: String = "",
+    val receiptPlatform: String = ""
+)
+
+data class BotAiPlan(
+    val id: String,
+    val name: String,
+    val price: String,
+    val credits: Int,
+    val days: Int = 30,
+    val unlimited: Boolean = false
+)
+
+data class BotAiOrder(
+    val id: String,
+    val userId: String,
+    val chatId: String,
+    val platform: String,
+    val planId: String,
+    val planName: String,
+    val price: String,
+    val credits: Int,
+    val days: Int,
+    val unlimited: Boolean,
+    val receiptText: String,
+    val receiptFileId: String,
+    val receiptPlatform: String,
+    val status: String,
+    val createdAt: String
+)
+
+data class BotAiUserSummary(
+    val userId: String,
+    val chatId: String,
+    val platform: String,
+    val credits: Int,
+    val isVip: Boolean,
+    val vipUntil: Long,
+    val unlimited: Boolean,
+    val usedCount: Int
+)
+
+data class BotUploadedFile(
+    val code: String,
+    val fileId: String,
+    val fileType: String,
+    val name: String,
+    val platform: String,
+    val downloads: Int,
+    val uploadedAt: Long
 )
 
 data class BotSupportTicket(

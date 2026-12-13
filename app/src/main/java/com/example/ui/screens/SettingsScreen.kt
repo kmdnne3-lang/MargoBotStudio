@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
@@ -70,6 +71,7 @@ fun SettingsScreen(
     onFetchAccounts: (token: String) -> Unit,
     onDisconnect: () -> Unit,
     onToggleTheme: (Boolean) -> Unit,
+    onToggleAutoBridge: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var tokenInput by remember(credentials.apiToken) { mutableStateOf(credentials.apiToken) }
@@ -301,6 +303,43 @@ fun SettingsScreen(
                             checked = credentials.darkTheme,
                             onCheckedChange = onToggleTheme,
                             modifier = Modifier.testTag("theme_switch")
+                        )
+                    }
+                }
+            }
+
+            item {
+                Card(
+                    shape = MaterialTheme.shapes.medium,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Rounded.Sync, contentDescription = null, tint = RubikaEmerald)
+                            Column {
+                                Text("پل زنده خودکار و دائم روبیکا", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    "تمام ربات‌های روبیکا به‌صورت خودکار و مداوم در پس‌زمینه آنلاین می‌مانند و بدون قطعی پاسخ می‌دهند.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = credentials.autoRubikaBridge,
+                            onCheckedChange = onToggleAutoBridge,
+                            modifier = Modifier.testTag("settings_auto_bridge_switch")
                         )
                     }
                 }

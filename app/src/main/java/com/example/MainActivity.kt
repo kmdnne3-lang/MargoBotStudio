@@ -1,9 +1,14 @@
 package com.example
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -28,13 +33,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -84,10 +94,38 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun MargoApp(viewModel: MargoViewModel = viewModel()) {
+    val context = LocalContext.current
     val credentials by viewModel.credentials.collectAsStateWithLifecycle()
     val deployedBots by viewModel.deployedBots.collectAsStateWithLifecycle()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    var askedNotificationPermission by rememberSaveable { mutableStateOf(false) }
+
+    val notificationLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { }
+
+    val hasActiveRubikaBot = remember(deployedBots) {
+        deployedBots.any { it.rubikaToken.isNotBlank() && it.isActive }
+    }
+
+    LaunchedEffect(credentials.autoRubikaBridge, hasActiveRubikaBot) {
+        if (
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            credentials.autoRubikaBridge &&
+            hasActiveRubikaBot &&
+            !askedNotificationPermission
+        ) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                askedNotificationPermission = true
+                notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
 
     LaunchedEffect(uiState.snackbarMessage) {
         val msg = uiState.snackbarMessage
@@ -207,6 +245,8 @@ fun MargoApp(viewModel: MargoViewModel = viewModel()) {
                                     bots = deployedBots,
                                     uiState = uiState,
                                     cfConnected = credentials.isVerified && credentials.apiToken.isNotBlank(),
+                                    autoRubikaBridgeEnabled = credentials.autoRubikaBridge,
+                                    onToggleAutoRubikaBridge = viewModel::setAutoRubikaBridge,
                                     onSelectBot = { botId, tab ->
                                         viewModel.clearTestConsole()
                                         viewModel.clearTokenCheck()
@@ -226,7 +266,8 @@ fun MargoApp(viewModel: MargoViewModel = viewModel()) {
                                     onConnectCloudflare = viewModel::connectCloudflare,
                                     onFetchAccounts = viewModel::fetchCloudflareAccounts,
                                     onDisconnect = viewModel::disconnectCloudflare,
-                                    onToggleTheme = viewModel::toggleDarkTheme
+                                    onToggleTheme = viewModel::toggleDarkTheme,
+                                    onToggleAutoBridge = viewModel::setAutoRubikaBridge
                                 )
                             }
 
@@ -269,15 +310,18 @@ fun MargoApp(viewModel: MargoViewModel = viewModel()) {
                                     BotDetailManageScreen(
                                         bot = bot,
                                         uiState = uiState,
+                                        autoRubikaBridgeEnabled = credentials.autoRubikaBridge,
                                         initialTab = initialTab,
                                         onBack = { navController.popBackStack() },
                                         onResetManageState = viewModel::resetPerBotManageState,
+                                        onToggleAutoRubikaBridge = viewModel::setAutoRubikaBridge,
                                         onToggleWorkerActive = viewModel::toggleWorkerActive,
                                         onRepairWebhooks = viewModel::repairWebhooks,
                                         onCheckDiagnostics = viewModel::checkBotDiagnostics,
                                         onPingWorker = viewModel::pingWorker,
                                         onFetchWorkerLogs = viewModel::fetchWorkerLogs,
                                         onRefreshStructuredLogs = viewModel::refreshStructuredLogs,
+                                        onClearStructuredLogs = viewModel::clearStructuredLogs,
                                         onLoadContentManager = viewModel::loadBotContentManager,
                                         onAddStoreProduct = viewModel::addStoreProduct,
                                         onDeleteStoreProduct = viewModel::deleteStoreProduct,
@@ -287,6 +331,15 @@ fun MargoApp(viewModel: MargoViewModel = viewModel()) {
                                         onDeleteAutoRule = viewModel::deleteAutoRule,
                                         onClearAnonQueue = viewModel::clearAnonQueue,
                                         onSendMessageOrBroadcast = viewModel::sendMessageOrBroadcast,
+                                        onAddAiPlan = viewModel::addAiPlan,
+                                        onDeleteAiPlan = viewModel::deleteAiPlan,
+                                        onApproveAiOrder = viewModel::approveOrRejectAiOrder,
+                                        onGrantAiCredits = viewModel::grantManualAiCredits,
+                                        onDeleteUploadedFile = viewModel::deleteUploadedFile,
+                                        onInspectReceipt = viewModel::inspectReceiptMedia,
+                                        onClearReceiptUrl = viewModel::clearResolvedReceiptUrl,
+                                        onTestAndSaveRateApi = viewModel::testAndSaveRateApiConfig,
+                                        onSaveQuickExtraConfig = viewModel::saveQuickBotExtraConfig,
                                         onVerifyToken = viewModel::verifySingleBotToken,
                                         onUpdateBotSettings = viewModel::updateBotSettings,
                                         onTriggerWorkerRubikaPoll = viewModel::triggerWorkerRubikaPoll,

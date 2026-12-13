@@ -92,6 +92,21 @@ class TelegramBotApiClient(
         }
     }
 
+    suspend fun getFileDownloadUrl(
+        botToken: String,
+        fileId: String
+    ): ApiResult<String> = withContext(Dispatchers.IO) {
+        val token = normalizeToken(botToken)
+        if (token.isBlank() || fileId.isBlank()) {
+            return@withContext ApiResult.Error("شناسه فایل یا توکن خالی است.")
+        }
+        val payload = JSONObject().put("file_id", fileId.trim()).toString()
+        executeTelegramCall("$baseUrl/bot$token/getFile", payload) { root ->
+            val path = root.optJSONObject("result")?.optString("file_path").orEmpty()
+            if (path.isNotBlank()) "$baseUrl/file/bot$token/$path" else ""
+        }
+    }
+
     internal fun normalizeToken(raw: String): String {
         var cleaned = raw.trim().replace("\n", "").replace("\r", "").replace(" ", "")
         cleaned = cleaned.removePrefix("https://api.telegram.org/")

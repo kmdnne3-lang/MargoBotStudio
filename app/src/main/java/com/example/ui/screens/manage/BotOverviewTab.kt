@@ -51,6 +51,8 @@ import com.example.ui.viewmodel.MargoUiState
 fun BotOverviewTab(
     bot: DeployedBotEntity,
     uiState: MargoUiState,
+    autoRubikaBridgeEnabled: Boolean,
+    onToggleAutoRubikaBridge: (Boolean) -> Unit,
     onToggleWorkerActive: (Boolean) -> Unit,
     onRepairWebhooks: () -> Unit,
     onCheckDiagnostics: () -> Unit,
@@ -58,7 +60,7 @@ fun BotOverviewTab(
     onToggleRubikaBridge: () -> Unit,
     onPollRubikaOnce: () -> Unit
 ) {
-    val bridgeRunningHere = uiState.isRubikaBridgeActive && uiState.rubikaBridgeBotId == bot.id
+    val bridgeRunningHere = uiState.isAutoBridgeRunning || (uiState.isRubikaBridgeActive && uiState.rubikaBridgeBotId == bot.id)
     val template = remember(bot.templateId) { BotTemplateCatalog.findById(bot.templateId) }
 
     LazyColumn(
@@ -173,19 +175,38 @@ fun BotOverviewTab(
                         modifier = Modifier.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "اتصال خودکار و همیشگی پل زنده (Auto-Bridge)",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = if (autoRubikaBridgeEnabled) "روشن — تمام پیام‌ها و دکمه‌ها در روبیکا خودکار و بدون قطعی پاسخ داده می‌شوند" else "خاموش — فقط اتصال دستی",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = autoRubikaBridgeEnabled,
+                                onCheckedChange = onToggleAutoRubikaBridge,
+                                modifier = Modifier.testTag("overview_auto_bridge_switch")
+                            )
+                        }
+
                         Text(
                             text = if (bridgeRunningHere) {
                                 "🟢 پل زنده روبیکا فعال است (در حال دریافت و پاسخ آنی)"
                             } else {
-                                "⚡ راه‌حل تضمینی پاسخ‌دهی روبیکا (پل زنده)"
+                                "⚡ اتصال مستقیم پل زنده روبیکا"
                             },
-                            style = MaterialTheme.typography.titleSmall,
+                            style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "اگر سرور کلادفلر به روبیکا دسترسی مستقیم نداشته باشد، با روشن کردن «پل زنده»، پیام‌ها مستقیماً از روبیکا دریافت و پاسخ فوری ارسال می‌شود.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Row(
                             modifier = Modifier.fillMaxWidth(),

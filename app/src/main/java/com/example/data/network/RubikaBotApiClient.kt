@@ -90,16 +90,25 @@ class RubikaBotApiClient(
     }
 
     /**
-     * Clears webhook endpoints so Rubika queues updates for getUpdates (Long Polling / Bridge).
+     * Clears ReceiveUpdate webhook endpoint so Rubika queues updates for getUpdates (Long Polling / Bridge).
+     * Keeps ReceiveInlineMessage bound if workerBaseUrl is supplied so inline_keypad callbacks work seamlessly.
      */
-    suspend fun clearWebhookEndpoints(botToken: String): ApiResult<String> = withContext(Dispatchers.IO) {
+    suspend fun clearWebhookEndpoints(
+        botToken: String,
+        workerBaseUrl: String = ""
+    ): ApiResult<String> = withContext(Dispatchers.IO) {
         val token = normalizeToken(botToken)
         if (token.isBlank()) return@withContext ApiResult.Error("توکن ربات روبیکا خالی است.")
         val r1 = updateBotEndpoint(token, "", "ReceiveUpdate")
-        val r2 = updateBotEndpoint(token, "", "ReceiveInlineMessage")
+        val cleanBase = workerBaseUrl.trim().trimEnd('/')
+        val r2 = if (cleanBase.isNotBlank()) {
+            updateBotEndpoint(token, "$cleanBase/receiveInlineMessage", "ReceiveInlineMessage")
+        } else {
+            updateBotEndpoint(token, "", "ReceiveInlineMessage")
+        }
         when {
             r1 is ApiResult.Success || r2 is ApiResult.Success ->
-                ApiResult.Success("وب‌هوک روبیکا پاک شد؛ دریافت پیام با getUpdates فعال گردید.")
+                ApiResult.Success("حالت پل زنده (getUpdates) فعال شد.")
             r1 is ApiResult.Error -> r1
             r2 is ApiResult.Error -> r2
             else -> ApiResult.Success("درخواست پاک‌سازی وب‌هوک ارسال شد.")
@@ -132,6 +141,22 @@ class RubikaBotApiClient(
         executeRubikaCall("$baseUrl/$token/sendMessage", payload) { root ->
             val msgId = root.optJSONObject("data")?.optString("message_id").orEmpty()
             if (msgId.isNotBlank()) "پیام روبیکا ارسال شد (ID: $msgId)" else "پیام روبیکا با موفقیت ارسال شد"
+        }
+    }
+
+    suspend fun getFileDownloadUrl(
+        botToken: String,
+        fileId: String
+    ): ApiResult<String> = withContext(Dispatchers.IO) {
+        val token = normalizeToken(botToken)
+        if (token.isBlank() || fileId.isBlank()) {
+            return@withContext ApiResult.Error("شناسه فایل یا توکن خالی است.")
+        }
+        val payload = JSONObject().put("file_id", fileId.trim())
+        executeRubikaCall("$baseUrl/$token/getFile", payload) { root ->
+            val data = root.optJSONObject("data") ?: root
+            data.optString("download_url")
+                .ifBlank { root.optString("download_url") }
         }
     }
 

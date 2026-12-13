@@ -48,7 +48,7 @@ async function appendLog(env, level, source, detail) {
       source: String(source || "worker"),
       detail: detailStr.slice(0, 450)
     });
-    await kvPutJson(env, "_margo_logs", list.slice(0, 20));
+    await kvPutJson(env, "_margo_logs", list.slice(0, 30));
   } catch {}
 }
 
@@ -73,43 +73,53 @@ async function tgCall(token, method, payload, env = null) {
   }
 }
 
-async function rubikaCall(token, method, payload, env = null, outbox = null) {
+async function rubikaCall(token, method, payload, env = null, outbox = null, skipEdgeWhenOutbox = true) {
   if (!token) return null;
+  if (outbox && skipEdgeWhenOutbox) {
+    outbox.push({ method, payload: payload || {} });
+    return { status: "QUEUED_FOR_BRIDGE", ok: true };
+  }
   try {
     const fetchOpts = {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         "Accept": "application/json",
-        "User-Agent": "Mozilla/5.0 (compatible; MargoBotWorker/3.0)"
+        "User-Agent": "Mozilla/5.0 (compatible; MargoBotWorker/3.1)"
       },
       body: JSON.stringify(payload || {})
     };
     if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
-      fetchOpts.signal = AbortSignal.timeout(10000);
+      fetchOpts.signal = AbortSignal.timeout(8000);
     }
     const res = await fetch("https://botapi.rubika.ir/v3/" + token + "/" + method, fetchOpts);
     const rawText = await res.text().catch(() => "");
     const data = safeJsonParse(rawText, null);
     const statusOk = data && String(data.status || "").toUpperCase() === "OK";
     if (!res.ok || !statusOk) {
-      if (env) {
+      if (outbox) {
+        outbox.push({ method, payload: payload || {} });
+        return { status: "QUEUED_FOR_BRIDGE", ok: true };
+      }
+      if (env && method !== "getUpdates") {
         await appendLog(
           env,
-          "error",
+          "warn",
           "rubika:" + method,
           data || ("HTTP " + res.status + " " + rawText.slice(0, 180))
         );
       }
-      if (outbox) outbox.push({ method, payload: payload || {} });
       return data || { status: "HTTP_" + res.status, status_det: rawText.slice(0, 180) };
     }
     return data;
   } catch (err) {
-    if (env) {
-      await appendLog(env, "error", "rubika:" + method, err?.message || String(err));
+    if (outbox) {
+      outbox.push({ method, payload: payload || {} });
+      return { status: "QUEUED_FOR_BRIDGE", ok: true };
     }
-    if (outbox) outbox.push({ method, payload: payload || {} });
+    if (env && method !== "getUpdates") {
+      await appendLog(env, "warn", "rubika:" + method, err?.message || String(err));
+    }
     return null;
   }
 }
@@ -132,8 +142,8 @@ function toRubikaKeypad(buttonsGrid) {
   const rows = buttonsGrid
     .filter(row => Array.isArray(row) && row.length > 0)
     .map(row => ({
-      buttons: row.map(btn => ({
-        id: String(btn.id).slice(0, 64),
+      buttons: row.map((btn, idx) => ({
+        id: String(btn.id || ("btn_" + idx)).slice(0, 64),
         type: "Simple",
         button_text: btn.url ? (String(btn.label) + " 🔗") : String(btn.label)
       }))
@@ -141,9 +151,29 @@ function toRubikaKeypad(buttonsGrid) {
   return rows.length > 0 ? { rows } : undefined;
 }
 
+function extractButtonLabelMap(buttonsGrid) {
+  const map = {};
+  if (!Array.isArray(buttonsGrid)) return map;
+  for (const row of buttonsGrid) {
+    if (!Array.isArray(row)) continue;
+    for (const btn of row) {
+      if (!btn || !btn.id || !btn.label) continue;
+      const lbl = String(btn.label).trim();
+      const bid = String(btn.id).slice(0, 64);
+      map[lbl] = bid;
+      if (btn.url) {
+        map[lbl + " 🔗"] = bid;
+        map["__url__" + bid] = String(btn.url);
+      }
+    }
+  }
+  return map;
+}
+
 async function sendToPlatform(env, platform, chatId, text, buttonsGrid = [], outbox = null) {
-  const safeText = String(text || "").slice(0, 4000);
+  let safeText = String(text || "").slice(0, 3800);
   if (!safeText) return null;
+
   if (platform === "telegram" && env.TG_TOKEN) {
     const body = { chat_id: chatId, text: safeText };
     const kb = toTgKeyboard(buttonsGrid);
@@ -154,23 +184,48 @@ async function sendToPlatform(env, platform, chatId, text, buttonsGrid = [], out
     }
     return res;
   }
+
   if (platform === "rubika" && env.RUBIKA_TOKEN) {
-    const body = { chat_id: String(chatId), text: safeText };
+    const urlLinks = [];
+    if (Array.isArray(buttonsGrid)) {
+      for (const row of buttonsGrid) {
+        if (!Array.isArray(row)) continue;
+        for (const btn of row) {
+          if (btn && btn.url && !safeText.includes(String(btn.url))) {
+            urlLinks.push("🔗 " + String(btn.label || "لینک") + ": " + String(btn.url));
+          }
+        }
+      }
+    }
+    if (urlLinks.length > 0) {
+      safeText = (safeText + "\n\n" + urlLinks.join("\n")).slice(0, 4000);
+    }
+
     const kp = toRubikaKeypad(buttonsGrid);
-    if (kp) body.inline_keypad = kp;
-    // Try with inline_keypad first; only push into bridge outbox if final send also fails
-    const res = await rubikaCall(env.RUBIKA_TOKEN, "sendMessage", body, env, kp ? null : outbox);
+    if (kp && env.BOT_KV) {
+      const prevMap = await kvGetJson(env, "_btn_map_rubika_" + String(chatId), {});
+      const nextMap = { ...(prevMap && typeof prevMap === "object" ? prevMap : {}), ...extractButtonLabelMap(buttonsGrid) };
+      await kvPutJson(env, "_btn_map_rubika_" + String(chatId), nextMap, 86400);
+    }
+
+    const body = { chat_id: String(chatId), text: safeText };
+    if (kp) {
+      body.inline_keypad = kp;
+      body.chat_keypad = kp;
+      body.chat_keypad_type = "New";
+    }
+    if (outbox) {
+      outbox.push({ method: "sendMessage", payload: body });
+      return { status: "QUEUED_FOR_BRIDGE", ok: true };
+    }
+    const res = await rubikaCall(env.RUBIKA_TOKEN, "sendMessage", body, env, null, false);
     const statusOk = res && String(res.status || "").toUpperCase() === "OK";
     if (!statusOk && kp) {
-      // If edge reached Rubika API and rejected inline_keypad, retry plain text via edge
-      if (res && res.status && !String(res.status).startsWith("HTTP_")) {
-        return rubikaCall(env.RUBIKA_TOKEN, "sendMessage", { chat_id: String(chatId), text: safeText }, env, outbox);
-      }
-      // Edge could not reach Rubika at all: enqueue original rich message for phone bridge
-      if (outbox) outbox.push({ method: "sendMessage", payload: body });
+      return rubikaCall(env.RUBIKA_TOKEN, "sendMessage", { chat_id: String(chatId), text: safeText }, env, null, false);
     }
     return res;
   }
+
   if (env) {
     await appendLog(env, "warn", "sendToPlatform", "Missing token for platform: " + platform);
   }
@@ -204,7 +259,7 @@ async function sendFileToPlatform(env, platform, chatId, fileId, fileType, capti
       chat_id: String(chatId),
       file_id: fileId,
       text: caption || ""
-    }, env, outbox);
+    }, env, outbox, true);
   }
   return null;
 }
@@ -214,7 +269,7 @@ async function deleteMessageOnPlatform(env, platform, chatId, messageId, outbox 
   if (platform === "telegram" && env.TG_TOKEN) {
     await tgCall(env.TG_TOKEN, "deleteMessage", { chat_id: chatId, message_id: Number(messageId) }, env);
   } else if (platform === "rubika" && env.RUBIKA_TOKEN) {
-    await rubikaCall(env.RUBIKA_TOKEN, "deleteMessage", { chat_id: String(chatId), message_id: String(messageId) }, env, outbox);
+    await rubikaCall(env.RUBIKA_TOKEN, "deleteMessage", { chat_id: String(chatId), message_id: String(messageId) }, env, outbox, true);
   }
 }
 
@@ -223,16 +278,25 @@ async function banUserOnPlatform(env, platform, chatId, userId, outbox = null) {
   if (platform === "telegram" && env.TG_TOKEN) {
     await tgCall(env.TG_TOKEN, "banChatMember", { chat_id: chatId, user_id: Number(userId) }, env);
   } else if (platform === "rubika" && env.RUBIKA_TOKEN) {
-    await rubikaCall(env.RUBIKA_TOKEN, "banChatMember", { chat_id: String(chatId), user_id: String(userId) }, env, outbox);
+    await rubikaCall(env.RUBIKA_TOKEN, "banChatMember", { chat_id: String(chatId), user_id: String(userId) }, env, outbox, true);
   }
+}
+
+function detectRubikaFileType(fileObj, stickerObj) {
+  if (stickerObj) return "photo";
+  const rawType = String(fileObj?.type || fileObj?.mime || "").toLowerCase();
+  if (rawType.includes("image") || rawType === "photo" || rawType === "picture") return "photo";
+  if (rawType.includes("video")) return "video";
+  if (rawType.includes("audio") || rawType.includes("voice") || rawType.includes("music")) return "audio";
+  return "document";
 }
 
 function normalizeRubikaUpdateObject(upd) {
   if (!upd || typeof upd !== "object") return null;
   if (upd.inline_message) {
     const im = upd.inline_message;
-    const chatId = String(im.chat_id || im.sender_id || "");
-    const buttonId = im.aux_data?.button_id || "";
+    const chatId = String(im.chat_id || upd.chat_id || im.sender_id || "");
+    const buttonId = String(im.aux_data?.button_id || upd.aux_data?.button_id || "");
     return {
       platform: "rubika",
       isCallback: true,
@@ -241,7 +305,7 @@ function normalizeRubikaUpdateObject(upd) {
       userId: String(im.sender_id || chatId),
       firstName: "کاربر روبیکا",
       username: "",
-      text: (im.text || "").trim(),
+      text: String(im.text || "").trim(),
       buttonId,
       messageId: im.message_id ? String(im.message_id) : "",
       isGroup: chatId.startsWith("g"),
@@ -252,13 +316,22 @@ function normalizeRubikaUpdateObject(upd) {
     };
   }
   const chatId = String(upd.chat_id || "");
-  if (!chatId && !upd.new_message && !upd.updated_message) return null;
+  if (!chatId && !upd.new_message && !upd.updated_message && !upd.aux_data) return null;
   const nm = upd.new_message || upd.updated_message || {};
   if (String(nm.sender_type || "").toLowerCase() === "bot") return null;
-  const buttonId = nm.aux_data?.button_id || "";
-  const file = nm.file || {};
+  const buttonId = String(
+    nm.aux_data?.button_id ||
+    upd.aux_data?.button_id ||
+    upd.button_id ||
+    ""
+  ).trim();
+  const file = nm.file || nm.file_inline || upd.file || upd.file_inline || {};
+  const sticker = nm.sticker || null;
+  const fileId = String(file.file_id || sticker?.file_id || "");
   const eventType = String(upd.type || "NewMessage");
   const resolvedChatId = chatId || String(nm.sender_id || "");
+  const isNewMember = eventType === "AddedToGroup" ||
+    Boolean(nm.event_data && String(nm.event_data.type || "").includes("Joined"));
   return {
     platform: "rubika",
     isCallback: Boolean(buttonId),
@@ -270,11 +343,11 @@ function normalizeRubikaUpdateObject(upd) {
     text: eventType === "StartedBot" && !nm.text ? "/start" : String(nm.text || "").trim(),
     buttonId,
     messageId: nm.message_id ? String(nm.message_id) : "",
-    isGroup: resolvedChatId.startsWith("g"),
-    isNewMember: eventType === "AddedToGroup",
-    fileId: file.file_id || "",
-    fileType: file.file_id ? "document" : "",
-    fileName: file.file_name || ""
+    isGroup: resolvedChatId.startsWith("g") || upd.chat_type === "Group" || upd.is_group === true,
+    isNewMember,
+    fileId,
+    fileType: fileId ? detectRubikaFileType(file, sticker) : "",
+    fileName: String(file.file_name || file.name || "")
   };
 }
 
@@ -311,9 +384,9 @@ function normalizeIncoming(pathname, body) {
     const chat = m.chat || {};
     const from = m.from || {};
     const bestPhoto = Array.isArray(m.photo) && m.photo.length > 0 ? m.photo[m.photo.length - 1] : null;
-    const fileId = m.document?.file_id || m.video?.file_id || m.audio?.file_id || bestPhoto?.file_id || "";
-    const fileType = m.document ? "document" : m.video ? "video" : m.audio ? "audio" : bestPhoto ? "photo" : "";
-    const fileName = m.document?.file_name || m.audio?.file_name || "";
+    const fileId = m.document?.file_id || m.video?.file_id || m.audio?.file_id || m.voice?.file_id || bestPhoto?.file_id || "";
+    const fileType = m.document ? "document" : m.video ? "video" : (m.audio || m.voice) ? "audio" : bestPhoto ? "photo" : "";
+    const fileName = m.document?.file_name || m.audio?.file_name || m.video?.file_name || (bestPhoto ? "photo.jpg" : "");
     return {
       platform: "telegram",
       isCallback: false,
@@ -356,8 +429,26 @@ function normalizeIncoming(pathname, body) {
   return null;
 }
 
-async function processNormalizedEvent(event, env, collectOutbox = false) {
+function matchesAdminId(adminRaw, userId, chatId) {
+  const tokens = String(adminRaw || "")
+    .split(/[\s,;|]+/)
+    .map(s => s.trim())
+    .filter(Boolean);
+  if (tokens.length === 0) return false;
+  return tokens.includes(String(userId)) || tokens.includes(String(chatId));
+}
+
+async function processNormalizedEvent(event, env, collectOutbox = false, workerOrigin = "") {
   if (!event || !event.chatId) return { handled: false, reason: "empty_event", pendingActions: [] };
+
+  // Resolve chat_keypad / text-based button click via KV button map
+  if (!event.buttonId && event.text && env.BOT_KV) {
+    const btnMap = await kvGetJson(env, "_btn_map_" + event.platform + "_" + event.chatId, null);
+    if (btnMap && typeof btnMap === "object" && btnMap[event.text]) {
+      event.buttonId = String(btnMap[event.text]);
+      event.isCallback = true;
+    }
+  }
 
   if (event.messageId && !event.isCallback && env.BOT_KV) {
     const dedupKey = "seen_" + event.platform + "_" + event.messageId;
@@ -372,14 +463,27 @@ async function processNormalizedEvent(event, env, collectOutbox = false) {
   const botCtx = {
     ...event,
     env,
+    workerOrigin,
     config: getConfig(env),
-    isAdmin: () => {
-      const adminId = String(env.ADMIN_CHAT_ID || "").trim();
-      return adminId.length > 0 && (adminId === event.userId || adminId === event.chatId);
+    isAdmin: () => matchesAdminId(env.ADMIN_CHAT_ID, event.userId, event.chatId),
+    isGroupAdmin: async () => {
+      if (matchesAdminId(env.ADMIN_CHAT_ID, event.userId, event.chatId)) return true;
+      if (!event.isGroup) return false;
+      if (event.platform === "telegram" && env.TG_TOKEN) {
+        const res = await tgCall(env.TG_TOKEN, "getChatMember", { chat_id: event.chatId, user_id: Number(event.userId) });
+        const st = res?.result?.status;
+        if (st === "creator" || st === "administrator") return true;
+      }
+      if (event.platform === "rubika" && !String(env.ADMIN_CHAT_ID || "").trim()) {
+        return true;
+      }
+      return false;
     },
     reply: (text, buttons = []) => sendToPlatform(env, event.platform, event.chatId, text, buttons, outbox),
     sendTo: (targetChatId, text, buttons = []) => sendToPlatform(env, event.platform, targetChatId, text, buttons, outbox),
     sendFile: (fileId, fileType, caption) => sendFileToPlatform(env, event.platform, event.chatId, fileId, fileType, caption, outbox),
+    sendFileTo: (targetChatId, fileId, fileType, caption) => sendFileToPlatform(env, event.platform, targetChatId, fileId, fileType, caption, outbox),
+    _outbox: outbox,
     deleteMsg: (msgId = event.messageId) => deleteMessageOnPlatform(env, event.platform, event.chatId, msgId, outbox),
     banUser: (targetUserId = event.userId) => banUserOnPlatform(env, event.platform, event.chatId, targetUserId, outbox),
     kvGet: (key, fallback = null) => kvGetJson(env, key, fallback),
@@ -390,8 +494,10 @@ async function processNormalizedEvent(event, env, collectOutbox = false) {
   try {
     await appendLog(env, "info", "incoming:" + event.platform, {
       chatId: event.chatId,
+      userId: event.userId,
       text: event.text.slice(0, 80),
-      buttonId: event.buttonId
+      buttonId: event.buttonId,
+      hasFile: Boolean(event.fileId)
     });
     if (event.platform === "telegram" && event.callbackQueryId && env.TG_TOKEN) {
       await tgCall(env.TG_TOKEN, "answerCallbackQuery", { callback_query_id: event.callbackQueryId }, env);
@@ -401,9 +507,7 @@ async function processNormalizedEvent(event, env, collectOutbox = false) {
   } catch (err) {
     const msg = "⚠️ خطای داخلی ربات: " + (err?.message || String(err));
     await appendLog(env, "error", "handleBotEvent", err?.message || String(err));
-    if (env.ADMIN_CHAT_ID) {
-      await sendToPlatform(env, event.platform, env.ADMIN_CHAT_ID, msg, [], outbox);
-    }
+    await sendToPlatform(env, event.platform, event.chatId, msg, [], outbox);
     return { handled: false, error: err?.message || String(err), pendingActions: outbox || [] };
   }
 }
@@ -416,8 +520,14 @@ async function pollRubikaUpdates(env) {
   const reqPayload = typeof offset === "string" && offset.length > 0
     ? { offset_id: offset, limit: 25 }
     : { limit: 25 };
-  const res = await rubikaCall(env.RUBIKA_TOKEN, "getUpdates", reqPayload, env);
+  const res = await rubikaCall(env.RUBIKA_TOKEN, "getUpdates", reqPayload, env, null, false);
   if (!res || String(res.status || "").toUpperCase() !== "OK") {
+    const lastWarn = await kvGetJson(env, "_rubika_edge_warn_ts", 0);
+    const now = Date.now();
+    if (now - Number(lastWarn) > 1800000) {
+      await kvPutJson(env, "_rubika_edge_warn_ts", now, 3600);
+      await appendLog(env, "warn", "rubika:edge", "سرور کلادفلر به روبیکا دسترسی مستقیم ندارد؛ پل زنده اپلیکیشن پیام‌ها را دریافت و پاسخ می‌دهد.");
+    }
     return { ok: false, reason: res?.status_det || res?.status || "getUpdates failed", processed: 0 };
   }
   const data = res.data || res;
@@ -437,12 +547,61 @@ async function pollRubikaUpdates(env) {
   return { ok: true, received: updates.length, processed, nextOffset };
 }
 
+async function handleFileDownloadRoute(code, env) {
+  const record = await kvGetJson(env, "file_" + code, null);
+  if (!record) {
+    return new Response("File not found", { status: 404 });
+  }
+  if (record.directUrl) {
+    return Response.redirect(record.directUrl, 302);
+  }
+  if (record.platform === "telegram" && env.TG_TOKEN) {
+    const info = await tgCall(env.TG_TOKEN, "getFile", { file_id: record.fileId }, env);
+    const filePath = info?.result?.file_path;
+    if (!filePath) return new Response("Telegram file expired or unavailable", { status: 404 });
+    const fileResp = await fetch("https://api.telegram.org/file/bot" + env.TG_TOKEN + "/" + filePath);
+    if (!fileResp.ok) return new Response("Download failed", { status: 502 });
+    const headers = new Headers(fileResp.headers);
+    headers.set("Content-Disposition", 'attachment; filename="' + (record.name || "file").replace(/"/g, "") + '"');
+    return new Response(fileResp.body, { status: 200, headers });
+  }
+  if (record.platform === "rubika" && env.RUBIKA_TOKEN) {
+    const info = await rubikaCall(env.RUBIKA_TOKEN, "getFile", { file_id: record.fileId }, env, null, false);
+    const dlUrl = info?.data?.download_url || info?.download_url;
+    if (dlUrl) {
+      return Response.redirect(dlUrl, 302);
+    }
+    return Response.json({
+      ok: false,
+      code,
+      fileId: record.fileId,
+      name: record.name,
+      message: "برای دانلود این فایل روبیکا در ربات بنویسید: /get " + code
+    }, { status: 200 });
+  }
+  return new Response("Download handler unavailable", { status: 404 });
+}
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
 
     if (request.method === "GET") {
+      if (url.pathname.startsWith("/download/")) {
+        const code = url.pathname.replace("/download/", "").trim();
+        return handleFileDownloadRoute(code, env);
+      }
       if (url.pathname === "/logs") {
+        if (url.searchParams.get("clear") === "1") {
+          await kvPutJson(env, "_margo_logs", []);
+          return Response.json({
+            ok: true,
+            bot: "$safeName",
+            template: "$templateId",
+            cleared: true,
+            logs: []
+          });
+        }
         const logs = await kvGetJson(env, "_margo_logs", []);
         return Response.json({
           ok: true,
@@ -457,7 +616,7 @@ export default {
         if (!env.RUBIKA_TOKEN) {
           return Response.json({ ok: false, hasRubikaToken: false, rubikaReachable: false, detail: "RUBIKA_TOKEN missing" });
         }
-        const me = await rubikaCall(env.RUBIKA_TOKEN, "getMe", {}, env);
+        const me = await rubikaCall(env.RUBIKA_TOKEN, "getMe", {}, env, null, false);
         const reachable = Boolean(me && String(me.status || "").toUpperCase() === "OK");
         const botObj = me?.data?.bot || {};
         return Response.json({
@@ -503,7 +662,7 @@ export default {
       if (!env.TG_TOKEN || !body || body.auth !== env.TG_TOKEN) {
         return Response.json({ ok: false, description: "Unauthorized" }, { status: 403 });
       }
-      const allowed = new Set(["getMe", "setWebhook", "getWebhookInfo", "deleteWebhook", "sendMessage"]);
+      const allowed = new Set(["getMe", "setWebhook", "getWebhookInfo", "deleteWebhook", "sendMessage", "getFile"]);
       const method = String(body.method || "");
       if (!allowed.has(method)) {
         return Response.json({ ok: false, description: "Unsupported method" }, { status: 400 });
@@ -524,7 +683,7 @@ export default {
       for (const upd of body.updates) {
         const ev = normalizeRubikaUpdateObject(upd);
         if (ev && ev.chatId) {
-          const r = await processNormalizedEvent(ev, env, collectOutbox);
+          const r = await processNormalizedEvent(ev, env, collectOutbox, url.origin);
           if (r.handled) processed++;
           if (Array.isArray(r.pendingActions)) allActions.push(...r.pendingActions);
         }
@@ -538,7 +697,7 @@ export default {
       return Response.json({ status: "OK", ignored: true });
     }
 
-    const result = await processNormalizedEvent(event, env, collectOutbox);
+    const result = await processNormalizedEvent(event, env, collectOutbox, url.origin);
     return Response.json({ status: "OK", ...result });
   },
 

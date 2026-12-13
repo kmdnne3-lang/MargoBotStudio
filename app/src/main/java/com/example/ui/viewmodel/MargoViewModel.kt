@@ -12,6 +12,9 @@ import com.example.data.repository.DeployBotOutcome
 import com.example.data.repository.DeployBotRequest
 import com.example.data.templates.BotTemplateCatalog
 import com.example.domain.model.ApiResult
+import com.example.domain.model.BotAiOrder
+import com.example.domain.model.BotAiPlan
+import com.example.domain.model.BotAiUserSummary
 import com.example.domain.model.BotBroadcastUser
 import com.example.domain.model.BotCategory
 import com.example.domain.model.BotIdentity
@@ -20,17 +23,21 @@ import com.example.domain.model.BotStoreOrder
 import com.example.domain.model.BotStoreProduct
 import com.example.domain.model.BotSupportTicket
 import com.example.domain.model.BotTemplate
+import com.example.domain.model.BotUploadedFile
 import com.example.domain.model.CloudflareAccount
 import com.example.domain.model.CloudflareKvPair
 import com.example.domain.model.CloudflareWorkerSummary
 import com.example.domain.model.WebhookDiagnostic
 import com.example.domain.model.WorkerLogEntry
+import com.example.service.RubikaBridgeService
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -56,6 +63,8 @@ data class MargoUiState(
     val testConsoleOutput: String? = null,
     val isTestingConsole: Boolean = false,
     val isRubikaBridgeActive: Boolean = false,
+    val isAutoBridgeRunning: Boolean = false,
+    val activeAutoBridgeBotsCount: Int = 0,
     val rubikaBridgeBotId: String? = null,
     val rubikaBridgeBotName: String? = null,
     val rubikaBridgeStatus: String? = null,
@@ -70,6 +79,12 @@ data class MargoUiState(
     val isManagingContent: Boolean = false,
     val storeProducts: List<BotStoreProduct> = emptyList(),
     val storeOrders: List<BotStoreOrder> = emptyList(),
+    val aiPlans: List<BotAiPlan> = emptyList(),
+    val aiOrders: List<BotAiOrder> = emptyList(),
+    val aiUsers: List<BotAiUserSummary> = emptyList(),
+    val uploadedFiles: List<BotUploadedFile> = emptyList(),
+    val resolvedReceiptUrl: String? = null,
+    val customRateApiTestOutput: String? = null,
     val supportTickets: List<BotSupportTicket> = emptyList(),
     val autoRules: Map<String, String> = emptyMap(),
     val broadcastUsers: List<BotBroadcastUser> = emptyList(),
@@ -93,8 +108,130 @@ class MargoViewModel(application: Application) : AndroidViewModel(application) {
     val uiState: StateFlow<MargoUiState> = _uiState.asStateFlow()
 
     private var rubikaBridgeJob: Job? = null
+    private var autoBridgeJob: Job? = null
+    private val preparedPollingBotIds = mutableSetOf<String>()
 
     val templates: List<BotTemplate> = BotTemplateCatalog.allTemplates
+
+    init {
+        startAutoRubikaBridgeObserver()
+    }
+
+    private fun startAutoRubikaBridgeObserver() {
+        viewModelScope.launch {
+            combine(
+                repository.credentialsFlow,
+                repository.deployedBotsFlow
+            ) { creds, bots ->
+                creds.autoRubikaBridge to bots.filter { it.rubikaToken.isNotBlank() && it.isActive }
+            }
+                .distinctUntilChanged { a, b ->
+                    a.first == b.first &&
+                        a.second.map { it.id + it.rubikaToken + it.workerUrl } ==
+                        b.second.map { it.id + it.rubikaToken + it.workerUrl }
+                }
+                .collect { (autoEnabled, rubikaBots) ->
+                    autoBridgeJob?.cancel()
+                    autoBridgeJob = null
+                    if (!autoEnabled || rubikaBots.isEmpty()) {
+                        _uiState.update {
+                            it.copy(
+                                isAutoBridgeRunning = false,
+                                activeAutoBridgeBotsCount = 0,
+                                isRubikaBridgeActive = rubikaBridgeJob?.isActive == true
+                            )
+                        }
+                        if (rubikaBridgeJob?.isActive != true) {
+                            RubikaBridgeService.stop(getApplication())
+                        }
+                        return@collect
+                    }
+
+                    // Keep one unified always-on auto bridge for all active Rubika bots
+                    rubikaBridgeJob?.cancel()
+                    rubikaBridgeJob = null
+                    _uiState.update {
+                        it.copy(
+                            isAutoBridgeRunning = true,
+                            isRubikaBridgeActive = true,
+                            activeAutoBridgeBotsCount = rubikaBots.size,
+                            rubikaBridgeBotId = rubikaBots.firstOrNull()?.id,
+                            rubikaBridgeBotName = if (rubikaBots.size == 1) rubikaBots.first().displayName else "${rubikaBots.size} ربات روبیکا",
+                            rubikaBridgeStatus = "🟢 پل زنده خودکار فعال برای ${rubikaBots.size} ربات روبیکا (پاسخ آنی)"
+                        )
+                    }
+                    RubikaBridgeService.startOrUpdate(
+                        getApplication(),
+                        "پل زنده خودکار برای ${rubikaBots.size} ربات روبیکا فعال است"
+                    )
+
+                    autoBridgeJob = viewModelScope.launch {
+                        for (b in rubikaBots) {
+                            if (preparedPollingBotIds.add(b.id)) {
+                                repository.rubikaApi.clearWebhookEndpoints(b.rubikaToken, b.workerUrl)
+                            }
+                        }
+                        while (isActive) {
+                            var cycleReplied = 0
+                            var cycleReceived = 0
+                            var lastCycleErr = ""
+                            for (b in rubikaBots) {
+                                if (!isActive) break
+                                val offset = _uiState.value.rubikaBridgeOffsets[b.id]
+                                when (val res = repository.pollRubikaAndForwardToWorker(b, offset)) {
+                                    is ApiResult.Success -> {
+                                        val r = res.data
+                                        cycleReplied += r.repliedCount
+                                        cycleReceived += r.receivedCount
+                                        if (r.lastError.isNotBlank()) lastCycleErr = r.lastError
+                                        if (r.nextOffsetId.isNotBlank()) {
+                                            _uiState.update {
+                                                it.copy(rubikaBridgeOffsets = it.rubikaBridgeOffsets + (b.id to r.nextOffsetId))
+                                            }
+                                        }
+                                    }
+                                    is ApiResult.Error -> {
+                                        lastCycleErr = res.message
+                                    }
+                                }
+                            }
+                            if (cycleReplied > 0 || lastCycleErr.isNotBlank()) {
+                                _uiState.update {
+                                    val total = it.rubikaBridgeForwardedCount + cycleReplied
+                                    val status = if (lastCycleErr.isNotBlank() && cycleReplied == 0) {
+                                        "⚠️ پل زنده خودکار: $lastCycleErr"
+                                    } else {
+                                        "🟢 پل زنده خودکار (${rubikaBots.size} ربات) — پاسخ‌های ارسالی: $total"
+                                    }
+                                    it.copy(
+                                        rubikaBridgeForwardedCount = total,
+                                        rubikaBridgeStatus = status
+                                    )
+                                }
+                                if (cycleReplied > 0) {
+                                    RubikaBridgeService.startOrUpdate(
+                                        getApplication(),
+                                        "فعال (${rubikaBots.size} ربات) • پاسخ‌های ارسالی: ${_uiState.value.rubikaBridgeForwardedCount}"
+                                    )
+                                }
+                            }
+                            delay(if (cycleReceived > 0) 600L else 1200L)
+                        }
+                    }
+                }
+        }
+    }
+
+    fun setAutoRubikaBridge(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setAutoRubikaBridge(enabled)
+            _uiState.update {
+                it.copy(
+                    snackbarMessage = if (enabled) "پل زنده خودکار و همیشگی روبیکا فعال شد" else "حالت خودکار پل زنده غیرفعال شد"
+                )
+            }
+        }
+    }
 
     fun setCategory(category: BotCategory) {
         _uiState.update { it.copy(selectedCategory = category) }
@@ -350,6 +487,12 @@ class MargoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleRubikaBridge(bot: DeployedBotEntity) {
+        if (credentials.value.autoRubikaBridge) {
+            if (_uiState.value.isAutoBridgeRunning) {
+                setAutoRubikaBridge(false)
+                return
+            }
+        }
         if (_uiState.value.isRubikaBridgeActive && _uiState.value.rubikaBridgeBotId == bot.id) {
             stopRubikaBridge()
             return
@@ -360,22 +503,24 @@ class MargoViewModel(application: Application) : AndroidViewModel(application) {
                 isRubikaBridgeActive = true,
                 rubikaBridgeBotId = bot.id,
                 rubikaBridgeBotName = bot.displayName,
-                rubikaBridgeStatus = "🔄 در حال فعال‌سازی دریافت مستقیم پیام‌ها (getUpdates)..."
+                rubikaBridgeStatus = "🔄 در حال فعال‌سازی دریافت سریع پیام‌ها (getUpdates)..."
             )
         }
+        RubikaBridgeService.startOrUpdate(getApplication(), "پل زنده فعال برای ${bot.displayName}")
         rubikaBridgeJob = viewModelScope.launch {
-            // Clear webhook first so Rubika queues messages into getUpdates
             val clearRes = repository.switchRubikaToPollingMode(bot)
             if (clearRes is ApiResult.Error) {
                 _uiState.update {
-                    it.copy(rubikaBridgeStatus = "⚠️ هشدار پاک‌سازی وب‌هوک: ${clearRes.message}")
+                    it.copy(rubikaBridgeStatus = "⚠️ هشدار تنظیم وب‌هوک: ${clearRes.message}")
                 }
             }
             while (isActive) {
                 val offset = _uiState.value.rubikaBridgeOffsets[bot.id]
+                var gotUpdates = false
                 when (val res = repository.pollRubikaAndForwardToWorker(bot, offset)) {
                     is ApiResult.Success -> {
                         val r = res.data
+                        gotUpdates = r.receivedCount > 0
                         _uiState.update {
                             val total = it.rubikaBridgeForwardedCount + r.repliedCount
                             val nextOffsets = if (r.nextOffsetId.isNotBlank()) {
@@ -383,9 +528,9 @@ class MargoViewModel(application: Application) : AndroidViewModel(application) {
                             } else it.rubikaBridgeOffsets
                             val msg = when {
                                 r.lastError.isNotBlank() -> "⚠️ خطا در ارسال پاسخ: ${r.lastError}"
-                                r.repliedCount > 0 -> "✅ ${r.repliedCount} پاسخ جدید به روبیکا ارسال شد (مجموع: $total)"
-                                r.receivedCount > 0 -> "📥 ${r.receivedCount} رویداد دریافت شد (بدون نیاز به پاسخ)"
-                                else -> "🟢 پل زنده فعال برای ${bot.displayName} — منتظر پیام در روبیکا (پاسخ‌های ارسالی: $total)"
+                                r.repliedCount > 0 -> "✅ ${r.repliedCount} پاسخ سریع به روبیکا ارسال شد (مجموع: $total)"
+                                r.receivedCount > 0 -> "📥 ${r.receivedCount} رویداد دریافت شد"
+                                else -> "🟢 پل زنده فعال برای ${bot.displayName} — پاسخ آنی (پاسخ‌های ارسالی: $total)"
                             }
                             it.copy(
                                 rubikaBridgeOffsets = nextOffsets,
@@ -400,7 +545,7 @@ class MargoViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                 }
-                delay(2200L)
+                delay(if (gotUpdates) 600L else 1100L)
             }
         }
     }
@@ -408,9 +553,17 @@ class MargoViewModel(application: Application) : AndroidViewModel(application) {
     fun stopRubikaBridge() {
         rubikaBridgeJob?.cancel()
         rubikaBridgeJob = null
+        autoBridgeJob?.cancel()
+        autoBridgeJob = null
+        if (_uiState.value.isAutoBridgeRunning) {
+            viewModelScope.launch { repository.setAutoRubikaBridge(false) }
+        }
+        RubikaBridgeService.stop(getApplication())
         _uiState.update {
             it.copy(
                 isRubikaBridgeActive = false,
+                isAutoBridgeRunning = false,
+                activeAutoBridgeBotsCount = 0,
                 rubikaBridgeBotId = null,
                 rubikaBridgeBotName = null,
                 rubikaBridgeStatus = if (it.rubikaBridgeForwardedCount > 0) {
@@ -519,6 +672,8 @@ class MargoViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         rubikaBridgeJob?.cancel()
+        autoBridgeJob?.cancel()
+        RubikaBridgeService.stop(getApplication())
         super.onCleared()
     }
 
@@ -624,6 +779,12 @@ class MargoViewModel(application: Application) : AndroidViewModel(application) {
                 structuredLogs = emptyList(),
                 storeProducts = emptyList(),
                 storeOrders = emptyList(),
+                aiPlans = emptyList(),
+                aiOrders = emptyList(),
+                aiUsers = emptyList(),
+                uploadedFiles = emptyList(),
+                resolvedReceiptUrl = null,
+                customRateApiTestOutput = null,
                 supportTickets = emptyList(),
                 autoRules = emptyMap(),
                 broadcastUsers = emptyList(),
@@ -711,6 +872,24 @@ class MargoViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun clearStructuredLogs(workerUrl: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingLogs = true) }
+            when (val res = repository.clearWorkerLogs(workerUrl)) {
+                is ApiResult.Success -> _uiState.update {
+                    it.copy(
+                        isLoadingLogs = false,
+                        structuredLogs = emptyList(),
+                        snackbarMessage = "لاگ‌های ورکر پاک شد"
+                    )
+                }
+                is ApiResult.Error -> _uiState.update {
+                    it.copy(isLoadingLogs = false, snackbarMessage = res.message)
+                }
+            }
+        }
+    }
+
     fun loadBotContentManager(bot: DeployedBotEntity) {
         viewModelScope.launch {
             _uiState.update {
@@ -728,6 +907,10 @@ class MargoViewModel(application: Application) : AndroidViewModel(application) {
 
             var products = emptyList<BotStoreProduct>()
             var orders = emptyList<BotStoreOrder>()
+            var aiPlans = emptyList<BotAiPlan>()
+            var aiOrders = emptyList<BotAiOrder>()
+            var aiUsers = emptyList<BotAiUserSummary>()
+            var uploadedFiles = emptyList<BotUploadedFile>()
             var tickets = emptyList<BotSupportTicket>()
             var rules = emptyMap<String, String>()
             var kvUsers = emptyList<BotBroadcastUser>()
@@ -736,6 +919,26 @@ class MargoViewModel(application: Application) : AndroidViewModel(application) {
             if (nsId.isNotBlank()) {
                 kvUsers = (repository.loadBroadcastUsers(nsId) as? ApiResult.Success)?.data ?: emptyList()
                 when (bot.templateId) {
+                    "ai_assistant" -> {
+                        when (val p = repository.loadAiPlans(nsId)) {
+                            is ApiResult.Success -> aiPlans = p.data
+                            is ApiResult.Error -> warningMsg = p.message
+                        }
+                        when (val o = repository.loadAiOrders(nsId)) {
+                            is ApiResult.Success -> aiOrders = o.data
+                            is ApiResult.Error -> warningMsg = warningMsg ?: o.message
+                        }
+                        when (val u = repository.loadAiUsers(nsId)) {
+                            is ApiResult.Success -> aiUsers = u.data
+                            is ApiResult.Error -> warningMsg = warningMsg ?: u.message
+                        }
+                    }
+                    "file_uploader" -> {
+                        when (val f = repository.loadUploadedFiles(nsId)) {
+                            is ApiResult.Success -> uploadedFiles = f.data
+                            is ApiResult.Error -> warningMsg = f.message
+                        }
+                    }
                     "store_panel" -> {
                         when (val p = repository.loadStoreProducts(nsId)) {
                             is ApiResult.Success -> products = p.data
@@ -761,7 +964,8 @@ class MargoViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
 
-            val mergedUsers = (kvUsers + logUsers)
+            val aiDiscovered = aiUsers.map { BotBroadcastUser(it.chatId, it.platform) }
+            val mergedUsers = (kvUsers + aiDiscovered + logUsers)
                 .distinctBy { "${it.platform.lowercase()}_${it.chatId}" }
 
             _uiState.update {
@@ -770,6 +974,10 @@ class MargoViewModel(application: Application) : AndroidViewModel(application) {
                     structuredLogs = logs,
                     storeProducts = products,
                     storeOrders = orders,
+                    aiPlans = aiPlans,
+                    aiOrders = aiOrders,
+                    aiUsers = aiUsers,
+                    uploadedFiles = uploadedFiles,
                     supportTickets = tickets,
                     autoRules = rules,
                     broadcastUsers = mergedUsers,
@@ -988,6 +1196,228 @@ class MargoViewModel(application: Application) : AndroidViewModel(application) {
                 is ApiResult.Error -> _uiState.update {
                     it.copy(isManagingContent = false, contentStatusMessage = "❌ ${res.message}")
                 }
+            }
+        }
+    }
+
+    fun addAiPlan(
+        bot: DeployedBotEntity,
+        name: String,
+        price: String,
+        credits: Int,
+        days: Int,
+        unlimited: Boolean
+    ) {
+        val cleanName = name.trim()
+        val cleanPrice = price.trim()
+        if (cleanName.isBlank() || cleanPrice.isBlank()) {
+            _uiState.update { it.copy(contentStatusMessage = "نام و قیمت بسته الزامی است.") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isManagingContent = true) }
+            val nsRes = repository.ensureKvNamespaceForBot(bot)
+            if (nsRes is ApiResult.Error) {
+                _uiState.update { it.copy(isManagingContent = false, contentStatusMessage = "❌ ${nsRes.message}") }
+                return@launch
+            }
+            val nsId = (nsRes as ApiResult.Success).data
+            val current = _uiState.value.aiPlans.ifEmpty {
+                (repository.loadAiPlans(nsId) as? ApiResult.Success)?.data ?: emptyList()
+            }
+            val newPlan = BotAiPlan(
+                id = "vip_${System.currentTimeMillis().toString().takeLast(5)}",
+                name = cleanName,
+                price = cleanPrice,
+                credits = if (unlimited) 99999 else credits.coerceAtLeast(1),
+                days = days.coerceAtLeast(1),
+                unlimited = unlimited
+            )
+            val updated = current + newPlan
+            when (val res = repository.saveAiPlans(nsId, updated)) {
+                is ApiResult.Success -> _uiState.update {
+                    it.copy(
+                        isManagingContent = false,
+                        aiPlans = updated,
+                        contentStatusMessage = "✅ بسته اشتراک «$cleanName» ذخیره شد.",
+                        snackbarMessage = "بسته اشتراک ثبت شد"
+                    )
+                }
+                is ApiResult.Error -> _uiState.update {
+                    it.copy(isManagingContent = false, contentStatusMessage = "❌ ${res.message}")
+                }
+            }
+        }
+    }
+
+    fun deleteAiPlan(bot: DeployedBotEntity, planId: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isManagingContent = true) }
+            val nsRes = repository.ensureKvNamespaceForBot(bot)
+            if (nsRes is ApiResult.Error) {
+                _uiState.update { it.copy(isManagingContent = false, contentStatusMessage = "❌ ${nsRes.message}") }
+                return@launch
+            }
+            val nsId = (nsRes as ApiResult.Success).data
+            val updated = _uiState.value.aiPlans.filterNot { it.id == planId }
+            when (val res = repository.saveAiPlans(nsId, updated)) {
+                is ApiResult.Success -> _uiState.update {
+                    it.copy(isManagingContent = false, aiPlans = updated, contentStatusMessage = "🗑️ بسته حذف شد.")
+                }
+                is ApiResult.Error -> _uiState.update {
+                    it.copy(isManagingContent = false, contentStatusMessage = "❌ ${res.message}")
+                }
+            }
+        }
+    }
+
+    fun approveOrRejectAiOrder(bot: DeployedBotEntity, orderId: String, approve: Boolean) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isManagingContent = true) }
+            when (val res = repository.approveOrRejectAiOrder(bot, orderId, approve)) {
+                is ApiResult.Success -> {
+                    val nsId = bot.kvNamespaceId.ifBlank {
+                        (repository.ensureKvNamespaceForBot(bot) as? ApiResult.Success)?.data.orEmpty()
+                    }
+                    val nextOrders = if (nsId.isNotBlank()) (repository.loadAiOrders(nsId) as? ApiResult.Success)?.data ?: _uiState.value.aiOrders else _uiState.value.aiOrders
+                    val nextUsers = if (nsId.isNotBlank()) (repository.loadAiUsers(nsId) as? ApiResult.Success)?.data ?: _uiState.value.aiUsers else _uiState.value.aiUsers
+                    _uiState.update {
+                        it.copy(
+                            isManagingContent = false,
+                            aiOrders = nextOrders,
+                            aiUsers = nextUsers,
+                            contentStatusMessage = "✅ ${res.data}",
+                            snackbarMessage = res.data
+                        )
+                    }
+                }
+                is ApiResult.Error -> _uiState.update {
+                    it.copy(isManagingContent = false, contentStatusMessage = "❌ ${res.message}")
+                }
+            }
+        }
+    }
+
+    fun grantManualAiCredits(bot: DeployedBotEntity, userId: String, credits: Int, days: Int, unlimited: Boolean) {
+        if (userId.isBlank()) {
+            _uiState.update { it.copy(contentStatusMessage = "شناسه کاربر را وارد کنید.") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isManagingContent = true) }
+            when (val res = repository.grantManualAiCredits(bot, userId.trim(), addCredits = credits, vipDays = days, unlimited = unlimited)) {
+                is ApiResult.Success -> {
+                    val nsId = bot.kvNamespaceId.ifBlank {
+                        (repository.ensureKvNamespaceForBot(bot) as? ApiResult.Success)?.data.orEmpty()
+                    }
+                    val nextUsers = if (nsId.isNotBlank()) (repository.loadAiUsers(nsId) as? ApiResult.Success)?.data ?: _uiState.value.aiUsers else _uiState.value.aiUsers
+                    _uiState.update {
+                        it.copy(
+                            isManagingContent = false,
+                            aiUsers = nextUsers,
+                            contentStatusMessage = "✅ ${res.data}",
+                            snackbarMessage = "سهمیه کاربر بروزرسانی شد"
+                        )
+                    }
+                }
+                is ApiResult.Error -> _uiState.update {
+                    it.copy(isManagingContent = false, contentStatusMessage = "❌ ${res.message}")
+                }
+            }
+        }
+    }
+
+    fun deleteUploadedFile(bot: DeployedBotEntity, code: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isManagingContent = true) }
+            val nsRes = repository.ensureKvNamespaceForBot(bot)
+            if (nsRes is ApiResult.Error) {
+                _uiState.update { it.copy(isManagingContent = false, contentStatusMessage = "❌ ${nsRes.message}") }
+                return@launch
+            }
+            val nsId = (nsRes as ApiResult.Success).data
+            when (val res = repository.deleteUploadedFile(nsId, code)) {
+                is ApiResult.Success -> _uiState.update {
+                    it.copy(
+                        isManagingContent = false,
+                        uploadedFiles = it.uploadedFiles.filterNot { f -> f.code == code },
+                        contentStatusMessage = "🗑️ فایل $code حذف شد."
+                    )
+                }
+                is ApiResult.Error -> _uiState.update {
+                    it.copy(isManagingContent = false, contentStatusMessage = "❌ ${res.message}")
+                }
+            }
+        }
+    }
+
+    fun inspectReceiptMedia(bot: DeployedBotEntity, platform: String, fileId: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isManagingContent = true) }
+            when (val res = repository.resolveMediaFileUrl(bot, platform, fileId)) {
+                is ApiResult.Success -> _uiState.update {
+                    it.copy(isManagingContent = false, resolvedReceiptUrl = res.data)
+                }
+                is ApiResult.Error -> _uiState.update {
+                    it.copy(isManagingContent = false, contentStatusMessage = "❌ ${res.message}")
+                }
+            }
+        }
+    }
+
+    fun clearResolvedReceiptUrl() {
+        _uiState.update { it.copy(resolvedReceiptUrl = null) }
+    }
+
+    fun testAndSaveRateApiConfig(bot: DeployedBotEntity, customUrl: String, fallbackUsdToman: String, saveAlso: Boolean) {
+        viewModelScope.launch {
+            if (customUrl.isNotBlank()) {
+                _uiState.update { it.copy(isManagingContent = true, customRateApiTestOutput = null) }
+                when (val testRes = repository.testCustomRateApiUrl(customUrl)) {
+                    is ApiResult.Success -> _uiState.update {
+                        it.copy(customRateApiTestOutput = "✅ پاسخ JSON از API دریافت شد:\n${testRes.data.take(400)}")
+                    }
+                    is ApiResult.Error -> _uiState.update {
+                        it.copy(isManagingContent = false, customRateApiTestOutput = "❌ ${testRes.message}")
+                    }
+                }
+            }
+            if (saveAlso) {
+                _uiState.update { it.copy(isDeploying = true, isManagingContent = true) }
+                val outcome = repository.updateBotExtraConfigAndRedeploy(
+                    bot = bot,
+                    updates = mapOf(
+                        "CUSTOM_RATE_API" to customUrl.trim(),
+                        "TOMAN_USD_FALLBACK" to fallbackUsdToman.trim().ifBlank { "70000" }
+                    )
+                )
+                _uiState.update {
+                    it.copy(
+                        isDeploying = false,
+                        isManagingContent = false,
+                        lastDeployOutcome = outcome,
+                        contentStatusMessage = if (outcome.success) "✅ تنظیمات API نرخ ارز ذخیره و روی ورکر اعمال شد." else "❌ ${outcome.summaryMessage}",
+                        snackbarMessage = outcome.summaryMessage
+                    )
+                }
+            } else {
+                _uiState.update { it.copy(isManagingContent = false) }
+            }
+        }
+    }
+
+    fun saveQuickBotExtraConfig(bot: DeployedBotEntity, updates: Map<String, String>) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isDeploying = true, isManagingContent = true) }
+            val outcome = repository.updateBotExtraConfigAndRedeploy(bot, updates)
+            _uiState.update {
+                it.copy(
+                    isDeploying = false,
+                    isManagingContent = false,
+                    lastDeployOutcome = outcome,
+                    contentStatusMessage = if (outcome.success) "✅ تنظیمات ذخیره و روی ورکر اعمال شد." else "❌ ${outcome.summaryMessage}",
+                    snackbarMessage = outcome.summaryMessage
+                )
             }
         }
     }
