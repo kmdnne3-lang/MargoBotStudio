@@ -7,6 +7,7 @@ import com.example.domain.model.CloudflareKvPair
 import com.example.domain.model.CloudflareWorkerSummary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.ConnectionPool
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
@@ -552,6 +553,59 @@ class CloudflareApiClient(
         }
     }
 
+    suspend fun sendBridgeUpdatesBatch(
+        workerUrl: String,
+        updatesJson: List<String>
+    ): ApiResult<String> = withContext(Dispatchers.IO) {
+        if (updatesJson.isEmpty()) return@withContext ApiResult.Success("{\"status\":\"OK\",\"handled\":false,\"pendingActions\":[]}")
+        try {
+            val arr = JSONArray()
+            for (raw in updatesJson) {
+                val obj = runCatching { JSONObject(raw) }.getOrNull()
+                if (obj != null) arr.put(obj)
+            }
+            val payload = JSONObject().put("updates", arr).toString()
+            val base = workerUrl.trimEnd('/')
+            val req = Request.Builder()
+                .url("$base/receiveUpdate?bridge=1")
+                .header("X-Margo-Bridge", "1")
+                .post(payload.toRequestBody(jsonMediaType))
+                .build()
+            client.newCall(req).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (resp.isSuccessful) {
+                    ApiResult.Success(body)
+                } else {
+                    ApiResult.Error("HTTP ${resp.code}\n$body", resp.code)
+                }
+            }
+        } catch (e: Exception) {
+            ApiResult.Error("خطا در ارسال دسته‌ای پل زنده: ${e.localizedMessage ?: "نامشخص"}")
+        }
+    }
+
+    suspend fun fetchBridgeOutbox(workerUrl: String): ApiResult<String> = withContext(Dispatchers.IO) {
+        try {
+            val base = workerUrl.trim().trimEnd('/')
+            if (base.isBlank()) return@withContext ApiResult.Error("آدرس ورکر خالی است")
+            val req = Request.Builder()
+                .url("$base/bridge-outbox")
+                .header("X-Margo-Bridge", "1")
+                .get()
+                .build()
+            client.newCall(req).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (resp.isSuccessful) {
+                    ApiResult.Success(body)
+                } else {
+                    ApiResult.Error("HTTP ${resp.code}: $body", resp.code)
+                }
+            }
+        } catch (e: Exception) {
+            ApiResult.Error("خطا در بررسی صف خروجی پل زنده: ${e.localizedMessage ?: "نامشخص"}")
+        }
+    }
+
     suspend fun callWorkerTelegramAdmin(
         workerUrl: String,
         tgToken: String,
@@ -634,10 +688,22 @@ class CloudflareApiClient(
     }
 
     companion object {
+        private val sharedPool = ConnectionPool(12, 5, TimeUnit.MINUTES)
+
         fun defaultOkHttpClient(): OkHttpClient = OkHttpClient.Builder()
+            .connectionPool(sharedPool)
             .connectTimeout(25, TimeUnit.SECONDS)
             .readTimeout(35, TimeUnit.SECONDS)
             .writeTimeout(35, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .build()
+
+        fun fastBridgeOkHttpClient(): OkHttpClient = OkHttpClient.Builder()
+            .connectionPool(sharedPool)
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(12, TimeUnit.SECONDS)
+            .writeTimeout(12, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
             .build()
     }
 }

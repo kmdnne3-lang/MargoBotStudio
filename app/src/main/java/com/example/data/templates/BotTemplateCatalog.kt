@@ -237,19 +237,23 @@ async function runAiCompletion(cfg, env, messages, systemPrompt) {
     let lastErr = "نامشخص";
     for (const gm of candidates) {
       try {
+        const gOpts = {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: systemPrompt }] },
+            contents: messages.filter(m => m.role !== "system").map(m => ({
+              role: m.role === "assistant" ? "model" : "user",
+              parts: [{ text: String(m.content || "") }]
+            }))
+          })
+        };
+        if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
+          gOpts.signal = AbortSignal.timeout(9000);
+        }
         const res = await fetch(
           "https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(gm) + ":generateContent?key=" + encodeURIComponent(key),
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              systemInstruction: { parts: [{ text: systemPrompt }] },
-              contents: messages.filter(m => m.role !== "system").map(m => ({
-                role: m.role === "assistant" ? "model" : "user",
-                parts: [{ text: String(m.content || "") }]
-              }))
-            })
-          }
+          gOpts
         );
         const data = await res.json().catch(() => null);
         const txt = data?.candidates?.[0]?.content?.parts?.[0]?.text;
@@ -270,14 +274,18 @@ async function runAiCompletion(cfg, env, messages, systemPrompt) {
       ? rawModel
       : (targetProvider === "openrouter" ? "openai/gpt-4o-mini" : "gpt-4o-mini");
     try {
-      const res = await fetch(endpoint, {
+      const oOpts = {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           "Authorization": "Bearer " + key
         },
         body: JSON.stringify({ model: oaiModel, messages })
-      });
+      };
+      if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
+        oOpts.signal = AbortSignal.timeout(9000);
+      }
+      const res = await fetch(endpoint, oOpts);
       const data = await res.json().catch(() => null);
       const txt = data?.choices?.[0]?.message?.content;
       if (txt) return { ok: true, text: txt };
@@ -1368,7 +1376,13 @@ async function createTempMailAccount() {
         "Content-Type": "application/json",
         "User-Agent": "Mozilla/5.0 (compatible; MargoBot/3.1)"
       };
-      const domRes = await fetch(base + "/domains", { headers });
+      const withSig = (o) => {
+        if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
+          o.signal = AbortSignal.timeout(7000);
+        }
+        return o;
+      };
+      const domRes = await fetch(base + "/domains", withSig({ headers }));
       if (!domRes.ok) {
         lastError = base + " HTTP " + domRes.status;
         continue;
@@ -1383,21 +1397,21 @@ async function createTempMailAccount() {
       const address = "margo_" + rand + "@" + domain;
       const password = "Mg!" + rand + "99";
 
-      const accRes = await fetch(base + "/accounts", {
+      const accRes = await fetch(base + "/accounts", withSig({
         method: "POST",
         headers,
         body: JSON.stringify({ address, password })
-      });
+      }));
       if (!accRes.ok) {
         lastError = "ساخت حساب ناموفق (" + accRes.status + ")";
         continue;
       }
 
-      const tokRes = await fetch(base + "/token", {
+      const tokRes = await fetch(base + "/token", withSig({
         method: "POST",
         headers,
         body: JSON.stringify({ address, password })
-      });
+      }));
       const tokData = await tokRes.json().catch(() => null);
       if (tokData && tokData.token) {
         return { address, token: tokData.token, baseUrl: base };
@@ -1444,13 +1458,19 @@ async function handleBotEvent(ctx) {
       return;
     }
     const base = acc.baseUrl || "https://api.mail.tm";
-    const msgRes = await fetch(base + "/messages", {
+    const withSig = (o) => {
+      if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
+        o.signal = AbortSignal.timeout(7000);
+      }
+      return o;
+    };
+    const msgRes = await fetch(base + "/messages", withSig({
       headers: {
         "Authorization": "Bearer " + acc.token,
         "Accept": "application/json",
         "User-Agent": "Mozilla/5.0 (compatible; MargoBot/3.1)"
       }
-    }).catch(() => null);
+    })).catch(() => null);
     if (!msgRes || !msgRes.ok) {
       await ctx.reply("⚠️ اتصال به صندوق ورودی برقرار نشد. می‌توانید یک ایمیل جدید بسازید:", buttons);
       return;
@@ -1462,17 +1482,17 @@ async function handleBotEvent(ctx) {
       return;
     }
     const first = list[0];
-    const detail = await fetch(base + "/messages/" + first.id, {
+    const detail = await fetch(base + "/messages/" + first.id, withSig({
       headers: {
         "Authorization": "Bearer " + acc.token,
         "Accept": "application/json"
       }
-    }).then(r => r.json()).catch(() => first);
+    })).then(r => r.json()).catch(() => first);
 
     const preview = list.slice(0, 4).map((m, i) => (i + 1) + ". از: " + (m.from?.address || "نامشخص") + "\nموضوع: " + (m.subject || "(بدون عنوان)")).join("\n\n");
     const rawHtml = Array.isArray(detail.html) ? detail.html.join(" ") : String(detail.html || "");
     const cleanFromHtml = rawHtml.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
-    const bodyText = (detail.text || cleanFromHtml || "").slice(0, 1200);
+    const bodyText = (detail.text || cleanFromHtml || first.intro || "").slice(0, 1200);
     await ctx.reply(
       "📬 صندوق ایمیل: " + acc.address + "\n\n" + preview + "\n\n📄 متن آخرین ایمیل:\n" + (bodyText || "(محتوای متنی ندارد)"),
       buttons
@@ -1652,9 +1672,11 @@ async function fetchYoutubeDirectStreams(videoId) {
   }
 
   try {
-    const pipedRes = await fetch("https://pipedapi.kavin.rocks/streams/" + encodeURIComponent(videoId), {
-      headers: { "Accept": "application/json", "User-Agent": "MargoBot/3.1" }
-    });
+    const pipedOpts = { headers: { "Accept": "application/json", "User-Agent": "MargoBot/3.1" } };
+    if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
+      pipedOpts.signal = AbortSignal.timeout(7000);
+    }
+    const pipedRes = await fetch("https://pipedapi.kavin.rocks/streams/" + encodeURIComponent(videoId), pipedOpts);
     if (pipedRes.ok) {
       const p = await pipedRes.json().catch(() => null);
       const mp4 = (p?.videoStreams || []).find(v => !v.videoOnly && v.url) || (p?.videoStreams || [])[0];
@@ -1710,11 +1732,15 @@ async function handleBotEvent(ctx) {
   const targetUrl = match[0];
 
   if (ctx.config.CUSTOM_MEDIA_API && ctx.config.CUSTOM_MEDIA_API.startsWith("http")) {
-    const custom = await fetch(ctx.config.CUSTOM_MEDIA_API, {
+    const cOpts = {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ url: targetUrl })
-    }).then(r => r.json()).catch(() => null);
+    };
+    if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
+      cOpts.signal = AbortSignal.timeout(8000);
+    }
+    const custom = await fetch(ctx.config.CUSTOM_MEDIA_API, cOpts).then(r => r.json()).catch(() => null);
     if (custom && (custom.url || custom.videoUrl)) {
       const dl = custom.videoUrl || custom.url;
       await ctx.reply(
@@ -1726,8 +1752,12 @@ async function handleBotEvent(ctx) {
   }
 
   const ytId = extractYoutubeId(targetUrl);
+  const oembedOpts = {};
+  if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
+    oembedOpts.signal = AbortSignal.timeout(6000);
+  }
   const [oembedData, ytInfo] = await Promise.all([
-    fetch("https://noembed.com/embed?url=" + encodeURIComponent(targetUrl)).then(r => r.json()).catch(() => ({})),
+    fetch("https://noembed.com/embed?url=" + encodeURIComponent(targetUrl), oembedOpts).then(r => r.json()).catch(() => ({})),
     ytId ? fetchYoutubeDirectStreams(ytId) : Promise.resolve(null)
   ]);
 

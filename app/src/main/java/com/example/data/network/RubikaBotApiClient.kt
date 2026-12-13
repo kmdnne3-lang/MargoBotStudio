@@ -19,7 +19,7 @@ import org.json.JSONObject
  * All requests MUST be HTTP POST with Content-Type: application/json and valid JSON body.
  */
 class RubikaBotApiClient(
-    private val client: OkHttpClient = CloudflareApiClient.defaultOkHttpClient(),
+    private val client: OkHttpClient = CloudflareApiClient.fastBridgeOkHttpClient(),
     private val baseUrl: String = "https://botapi.rubika.ir/v3"
 ) {
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
@@ -90,23 +90,22 @@ class RubikaBotApiClient(
     }
 
     /**
-     * Clears ReceiveUpdate webhook endpoint so Rubika queues updates for getUpdates (Long Polling / Bridge).
-     * Keeps ReceiveInlineMessage bound if workerBaseUrl is supplied so inline_keypad callbacks work seamlessly.
+     * Clears ALL Rubika webhook endpoints so Rubika routes both regular messages
+     * and inline_keypad callbacks to `getUpdates` for Live Bridge polling.
      */
     suspend fun clearWebhookEndpoints(
         botToken: String,
-        workerBaseUrl: String = ""
+        @Suppress("UNUSED_PARAMETER") workerBaseUrl: String = ""
     ): ApiResult<String> = withContext(Dispatchers.IO) {
         val token = normalizeToken(botToken)
         if (token.isBlank()) return@withContext ApiResult.Error("توکن ربات روبیکا خالی است.")
         val r1 = updateBotEndpoint(token, "", "ReceiveUpdate")
-        val cleanBase = workerBaseUrl.trim().trimEnd('/')
-        val r2 = if (cleanBase.isNotBlank()) {
-            updateBotEndpoint(token, "$cleanBase/receiveInlineMessage", "ReceiveInlineMessage")
-        } else {
-            updateBotEndpoint(token, "", "ReceiveInlineMessage")
-        }
+        val r2 = updateBotEndpoint(token, "", "ReceiveInlineMessage")
+        updateBotEndpoint(token, "", "ReceiveQuery")
+        updateBotEndpoint(token, "", "GetSelectionItem")
         when {
+            r1 is ApiResult.Success && r2 is ApiResult.Success ->
+                ApiResult.Success("تمام وب‌هوک‌های روبیکا (پیام و دکمه‌های اینلاین) برای پل زنده پاک‌سازی شد.")
             r1 is ApiResult.Success || r2 is ApiResult.Success ->
                 ApiResult.Success("حالت پل زنده (getUpdates) فعال شد.")
             r1 is ApiResult.Error -> r1

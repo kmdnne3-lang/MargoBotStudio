@@ -6,60 +6,215 @@ object WorkerRuntimeHeader {
         return """
 // ============================================================
 // Margo Bot Studio — Unified Cloudflare Worker Runtime
+// MARGO_RT_VER=5
 // Bot: $safeName | Template: $templateId
 // Platforms: Telegram Bot API & Rubika Bot API v3
 // ============================================================
+
+const __margoKvMem = new Map();
+const __margoKvExp = new Map();
+const __margoKvWrittenRaw = new Map();
+const __margoKvDirty = new Set();
+let __margoKvQuotaBlockedUntil = 0;
+
+const __margoSeenMsgs = new Map();
+let __margoMemLogs = [];
+const __margoOutboxQueue = [];
+const __margoBtnMaps = new Map();
+let __margoLastEdgeLogTs = 0;
 
 function safeJsonParse(raw, fallback = {}) {
   try { return raw ? JSON.parse(raw) : fallback; } catch { return fallback; }
 }
 
+function readMemKvRaw(key) {
+  if (!__margoKvMem.has(key)) return null;
+  const exp = __margoKvExp.get(key);
+  if (exp && Date.now() > exp) {
+    __margoKvMem.delete(key);
+    __margoKvExp.delete(key);
+    __margoKvDirty.delete(key);
+    return null;
+  }
+  return __margoKvMem.get(key);
+}
+
 async function kvGetJson(env, key, fallback = null) {
-  if (!env.BOT_KV) return fallback;
-  const raw = await env.BOT_KV.get(key);
-  if (raw === null || raw === undefined) return fallback;
-  return safeJsonParse(raw, fallback);
+  const memRaw = readMemKvRaw(key);
+  if (__margoKvDirty.has(key) && memRaw !== null) {
+    return safeJsonParse(memRaw, fallback);
+  }
+  if (Date.now() < __margoKvQuotaBlockedUntil && memRaw !== null) {
+    return safeJsonParse(memRaw, fallback);
+  }
+  if (!env || !env.BOT_KV) {
+    return memRaw !== null ? safeJsonParse(memRaw, fallback) : fallback;
+  }
+  try {
+    const raw = await env.BOT_KV.get(key);
+    if (raw === null || raw === undefined) {
+      return memRaw !== null ? safeJsonParse(memRaw, fallback) : fallback;
+    }
+    __margoKvMem.set(key, raw);
+    __margoKvWrittenRaw.set(key, raw);
+    return safeJsonParse(raw, fallback);
+  } catch {
+    return memRaw !== null ? safeJsonParse(memRaw, fallback) : fallback;
+  }
 }
 
 async function kvPutJson(env, key, value, ttlSeconds = null) {
-  if (!env.BOT_KV) return;
-  const options = ttlSeconds ? { expirationTtl: ttlSeconds } : undefined;
-  await env.BOT_KV.put(key, JSON.stringify(value), options);
+  let raw = "null";
+  try {
+    raw = JSON.stringify(value);
+  } catch {
+    return { ok: false, error: "JSON stringify failed" };
+  }
+  __margoKvMem.set(key, raw);
+  if (ttlSeconds && Number(ttlSeconds) > 0) {
+    __margoKvExp.set(key, Date.now() + Number(ttlSeconds) * 1000);
+  } else {
+    __margoKvExp.delete(key);
+  }
+
+  if (__margoKvWrittenRaw.get(key) === raw && !__margoKvDirty.has(key)) {
+    return { ok: true, cached: true };
+  }
+  if (!env || !env.BOT_KV) {
+    return { ok: false, memoryOnly: true };
+  }
+  if (Date.now() < __margoKvQuotaBlockedUntil) {
+    __margoKvDirty.add(key);
+    return { ok: false, quotaLimited: true };
+  }
+  try {
+    const options = ttlSeconds ? { expirationTtl: ttlSeconds } : undefined;
+    await env.BOT_KV.put(key, raw, options);
+    __margoKvWrittenRaw.set(key, raw);
+    __margoKvDirty.delete(key);
+    return { ok: true };
+  } catch (err) {
+    __margoKvDirty.add(key);
+    const msg = String(err?.message || err || "");
+    if (/limit|quota|exceeded|429/i.test(msg)) {
+      __margoKvQuotaBlockedUntil = Date.now() + 300000;
+    }
+    return { ok: false, error: msg, memoryFallback: true };
+  }
 }
 
 async function kvDel(env, key) {
-  if (!env.BOT_KV) return;
-  await env.BOT_KV.delete(key);
+  __margoKvMem.delete(key);
+  __margoKvExp.delete(key);
+  __margoKvWrittenRaw.delete(key);
+  __margoKvDirty.delete(key);
+  if (!env || !env.BOT_KV) return;
+  if (Date.now() < __margoKvQuotaBlockedUntil) return;
+  try {
+    await env.BOT_KV.delete(key);
+  } catch (err) {
+    const msg = String(err?.message || err || "");
+    if (/limit|quota|exceeded|429/i.test(msg)) {
+      __margoKvQuotaBlockedUntil = Date.now() + 300000;
+    }
+  }
 }
 
 function getConfig(env) {
-  return safeJsonParse(env.EXTRA_CONFIG, {});
+  return safeJsonParse(env?.EXTRA_CONFIG, {});
+}
+
+function isDuplicateMessage(platform, messageId) {
+  const cleanId = String(messageId || "").trim();
+  if (!cleanId) return false;
+  const key = String(platform || "unk") + "_" + cleanId;
+  const now = Date.now();
+  const prevExp = __margoSeenMsgs.get(key);
+  if (prevExp && now < prevExp) {
+    return true;
+  }
+  __margoSeenMsgs.set(key, now + 180000);
+  if (__margoSeenMsgs.size > 400) {
+    for (const [k, exp] of __margoSeenMsgs.entries()) {
+      if (now >= exp) __margoSeenMsgs.delete(k);
+    }
+    if (__margoSeenMsgs.size > 400) {
+      const oldestKey = __margoSeenMsgs.keys().next().value;
+      if (oldestKey) __margoSeenMsgs.delete(oldestKey);
+    }
+  }
+  return false;
 }
 
 async function appendLog(env, level, source, detail) {
-  if (!env.BOT_KV) return;
-  try {
-    const existing = await kvGetJson(env, "_margo_logs", []);
+  const detailStr = typeof detail === "string" ? detail : JSON.stringify(detail);
+  const entry = {
+    at: new Date().toISOString(),
+    level: String(level || "info"),
+    source: String(source || "worker"),
+    detail: String(detailStr || "").slice(0, 450)
+  };
+  __margoMemLogs.unshift(entry);
+  if (__margoMemLogs.length > 40) {
+    __margoMemLogs = __margoMemLogs.slice(0, 40);
+  }
+  // Only persist error logs to KV to protect Cloudflare Free tier 1,000 puts/day quota
+  if (entry.level === "error" && env && env.BOT_KV && Date.now() >= __margoKvQuotaBlockedUntil) {
+    try {
+      const existing = await kvGetJson(env, "_margo_logs", []);
+      const list = Array.isArray(existing) ? existing : [];
+      list.unshift(entry);
+      await kvPutJson(env, "_margo_logs", list.slice(0, 25));
+    } catch {}
+  }
+}
+
+async function enqueueBridgeAction(env, method, payload) {
+  const action = { method: String(method || ""), payload: payload || {} };
+  if (!action.method) return;
+  __margoOutboxQueue.push(action);
+  if (__margoOutboxQueue.length > 50) {
+    __margoOutboxQueue.splice(0, __margoOutboxQueue.length - 50);
+  }
+  if (env && env.BOT_KV && Date.now() >= __margoKvQuotaBlockedUntil) {
+    const existing = await kvGetJson(env, "_margo_bridge_q", []);
     const list = Array.isArray(existing) ? existing : [];
-    const detailStr = typeof detail === "string" ? detail : JSON.stringify(detail);
-    list.unshift({
-      at: new Date().toISOString(),
-      level: String(level || "info"),
-      source: String(source || "worker"),
-      detail: detailStr.slice(0, 450)
-    });
-    await kvPutJson(env, "_margo_logs", list.slice(0, 30));
-  } catch {}
+    list.push(action);
+    await kvPutJson(env, "_margo_bridge_q", list.slice(-25), 300);
+  }
+}
+
+async function drainBridgeOutbox(env) {
+  const items = __margoOutboxQueue.splice(0, __margoOutboxQueue.length);
+  if (env && env.BOT_KV) {
+    const kvItems = await kvGetJson(env, "_margo_bridge_q", []);
+    if (Array.isArray(kvItems) && kvItems.length > 0) {
+      await kvDel(env, "_margo_bridge_q");
+      const seen = new Set(items.map(a => JSON.stringify(a)));
+      for (const a of kvItems) {
+        const sig = JSON.stringify(a);
+        if (!seen.has(sig)) {
+          seen.add(sig);
+          items.push(a);
+        }
+      }
+    }
+  }
+  return items;
 }
 
 async function tgCall(token, method, payload, env = null) {
   if (!token) return null;
   try {
-    const res = await fetch("https://api.telegram.org/bot" + token + "/" + method, {
+    const opts = {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload)
-    });
+    };
+    if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
+      opts.signal = AbortSignal.timeout(8000);
+    }
+    const res = await fetch("https://api.telegram.org/bot" + token + "/" + method, opts);
     const data = await res.json().catch(() => null);
     if (env && (!res.ok || (data && data.ok === false))) {
       await appendLog(env, "error", "tg:" + method, data || ("HTTP " + res.status));
@@ -79,13 +234,14 @@ async function rubikaCall(token, method, payload, env = null, outbox = null, ski
     outbox.push({ method, payload: payload || {} });
     return { status: "QUEUED_FOR_BRIDGE", ok: true };
   }
+  const canQueueFallback = !outbox && method !== "getUpdates" && method !== "getMe" && method !== "getFile";
   try {
     const fetchOpts = {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         "Accept": "application/json",
-        "User-Agent": "Mozilla/5.0 (compatible; MargoBotWorker/3.1)"
+        "User-Agent": "Mozilla/5.0 (compatible; MargoBotWorker/3.2)"
       },
       body: JSON.stringify(payload || {})
     };
@@ -95,10 +251,20 @@ async function rubikaCall(token, method, payload, env = null, outbox = null, ski
     const res = await fetch("https://botapi.rubika.ir/v3/" + token + "/" + method, fetchOpts);
     const rawText = await res.text().catch(() => "");
     const data = safeJsonParse(rawText, null);
-    const statusOk = data && String(data.status || "").toUpperCase() === "OK";
+    const statusStr = String(data?.status || "").toUpperCase();
+    const statusOk = Boolean(data && statusStr === "OK");
     if (!res.ok || !statusOk) {
       if (outbox) {
         outbox.push({ method, payload: payload || {} });
+        return { status: "QUEUED_FOR_BRIDGE", ok: true };
+      }
+      // If Rubika explicitly rejected input payload, let caller retry with simpler payload
+      if (res.ok && statusStr.includes("INPUT")) {
+        return data || { status: statusStr, status_det: rawText.slice(0, 180) };
+      }
+      // Cloudflare edge failed or got blocked -> queue for Live Bridge pickup
+      if (canQueueFallback) {
+        await enqueueBridgeAction(env, method, payload);
         return { status: "QUEUED_FOR_BRIDGE", ok: true };
       }
       if (env && method !== "getUpdates") {
@@ -115,6 +281,10 @@ async function rubikaCall(token, method, payload, env = null, outbox = null, ski
   } catch (err) {
     if (outbox) {
       outbox.push({ method, payload: payload || {} });
+      return { status: "QUEUED_FOR_BRIDGE", ok: true };
+    }
+    if (canQueueFallback) {
+      await enqueueBridgeAction(env, method, payload);
       return { status: "QUEUED_FOR_BRIDGE", ok: true };
     }
     if (env && method !== "getUpdates") {
@@ -137,9 +307,9 @@ function toTgKeyboard(buttonsGrid) {
   return rows.length > 0 ? { inline_keyboard: rows } : undefined;
 }
 
-function toRubikaKeypad(buttonsGrid) {
-  if (!Array.isArray(buttonsGrid) || buttonsGrid.length === 0) return undefined;
-  const rows = buttonsGrid
+function buildRubikaKeypadRows(buttonsGrid) {
+  if (!Array.isArray(buttonsGrid) || buttonsGrid.length === 0) return [];
+  return buttonsGrid
     .filter(row => Array.isArray(row) && row.length > 0)
     .map(row => ({
       buttons: row.map((btn, idx) => ({
@@ -148,7 +318,16 @@ function toRubikaKeypad(buttonsGrid) {
         button_text: btn.url ? (String(btn.label) + " 🔗") : String(btn.label)
       }))
     }));
+}
+
+function toRubikaKeypad(buttonsGrid) {
+  const rows = buildRubikaKeypadRows(buttonsGrid);
   return rows.length > 0 ? { rows } : undefined;
+}
+
+function toRubikaChatKeypad(buttonsGrid) {
+  const rows = buildRubikaKeypadRows(buttonsGrid);
+  return rows.length > 0 ? { rows, resize_keyboard: true, on_time_keyboard: false } : undefined;
 }
 
 function extractButtonLabelMap(buttonsGrid) {
@@ -185,7 +364,7 @@ async function sendToPlatform(env, platform, chatId, text, buttonsGrid = [], out
     return res;
   }
 
-  if (platform === "rubika" && env.RUBIKA_TOKEN) {
+  if (platform === "rubika" && (env?.RUBIKA_TOKEN || outbox)) {
     const urlLinks = [];
     if (Array.isArray(buttonsGrid)) {
       for (const row of buttonsGrid) {
@@ -202,25 +381,41 @@ async function sendToPlatform(env, platform, chatId, text, buttonsGrid = [], out
     }
 
     const kp = toRubikaKeypad(buttonsGrid);
-    if (kp && env.BOT_KV) {
-      const prevMap = await kvGetJson(env, "_btn_map_rubika_" + String(chatId), {});
-      const nextMap = { ...(prevMap && typeof prevMap === "object" ? prevMap : {}), ...extractButtonLabelMap(buttonsGrid) };
-      await kvPutJson(env, "_btn_map_rubika_" + String(chatId), nextMap, 86400);
+    const chatKp = toRubikaChatKeypad(buttonsGrid);
+    if (kp) {
+      const mapKey = "_btn_map_rubika_" + String(chatId);
+      const prevMap = __margoBtnMaps.get(mapKey) || (await kvGetJson(env, mapKey, {})) || {};
+      const added = extractButtonLabelMap(buttonsGrid);
+      const nextMap = { ...(typeof prevMap === "object" ? prevMap : {}), ...added };
+      __margoBtnMaps.set(mapKey, nextMap);
+      if (env.BOT_KV) {
+        await kvPutJson(env, mapKey, nextMap, 86400);
+      }
     }
 
     const body = { chat_id: String(chatId), text: safeText };
     if (kp) {
       body.inline_keypad = kp;
-      body.chat_keypad = kp;
-      body.chat_keypad_type = "New";
+      if (chatKp) {
+        body.chat_keypad = chatKp;
+        body.chat_keypad_type = "New";
+      }
     }
     if (outbox) {
       outbox.push({ method: "sendMessage", payload: body });
       return { status: "QUEUED_FOR_BRIDGE", ok: true };
     }
     const res = await rubikaCall(env.RUBIKA_TOKEN, "sendMessage", body, env, null, false);
-    const statusOk = res && String(res.status || "").toUpperCase() === "OK";
-    if (!statusOk && kp) {
+    const statusStr = String(res?.status || "").toUpperCase();
+    if (statusStr === "OK" || statusStr === "QUEUED_FOR_BRIDGE") {
+      return res;
+    }
+    if (kp && chatKp) {
+      const inlineOnly = { chat_id: String(chatId), text: safeText, inline_keypad: kp };
+      const r2 = await rubikaCall(env.RUBIKA_TOKEN, "sendMessage", inlineOnly, env, null, false);
+      if (r2 && ["OK", "QUEUED_FOR_BRIDGE"].includes(String(r2.status || "").toUpperCase())) return r2;
+    }
+    if (kp) {
       return rubikaCall(env.RUBIKA_TOKEN, "sendMessage", { chat_id: String(chatId), text: safeText }, env, null, false);
     }
     return res;
@@ -254,8 +449,8 @@ async function sendFileToPlatform(env, platform, chatId, fileId, fileType, capti
       caption: caption || ""
     }, env);
   }
-  if (platform === "rubika" && env.RUBIKA_TOKEN) {
-    return rubikaCall(env.RUBIKA_TOKEN, "sendFile", {
+  if (platform === "rubika" && (env?.RUBIKA_TOKEN || outbox)) {
+    return rubikaCall(env?.RUBIKA_TOKEN || "bridge", "sendFile", {
       chat_id: String(chatId),
       file_id: fileId,
       text: caption || ""
@@ -266,19 +461,19 @@ async function sendFileToPlatform(env, platform, chatId, fileId, fileType, capti
 
 async function deleteMessageOnPlatform(env, platform, chatId, messageId, outbox = null) {
   if (!messageId) return;
-  if (platform === "telegram" && env.TG_TOKEN) {
+  if (platform === "telegram" && env?.TG_TOKEN) {
     await tgCall(env.TG_TOKEN, "deleteMessage", { chat_id: chatId, message_id: Number(messageId) }, env);
-  } else if (platform === "rubika" && env.RUBIKA_TOKEN) {
-    await rubikaCall(env.RUBIKA_TOKEN, "deleteMessage", { chat_id: String(chatId), message_id: String(messageId) }, env, outbox, true);
+  } else if (platform === "rubika" && (env?.RUBIKA_TOKEN || outbox)) {
+    await rubikaCall(env?.RUBIKA_TOKEN || "bridge", "deleteMessage", { chat_id: String(chatId), message_id: String(messageId) }, env, outbox, true);
   }
 }
 
 async function banUserOnPlatform(env, platform, chatId, userId, outbox = null) {
   if (!userId) return;
-  if (platform === "telegram" && env.TG_TOKEN) {
+  if (platform === "telegram" && env?.TG_TOKEN) {
     await tgCall(env.TG_TOKEN, "banChatMember", { chat_id: chatId, user_id: Number(userId) }, env);
-  } else if (platform === "rubika" && env.RUBIKA_TOKEN) {
-    await rubikaCall(env.RUBIKA_TOKEN, "banChatMember", { chat_id: String(chatId), user_id: String(userId) }, env, outbox, true);
+  } else if (platform === "rubika" && (env?.RUBIKA_TOKEN || outbox)) {
+    await rubikaCall(env?.RUBIKA_TOKEN || "bridge", "banChatMember", { chat_id: String(chatId), user_id: String(userId) }, env, outbox, true);
   }
 }
 
@@ -293,19 +488,25 @@ function detectRubikaFileType(fileObj, stickerObj) {
 
 function normalizeRubikaUpdateObject(upd) {
   if (!upd || typeof upd !== "object") return null;
-  if (upd.inline_message) {
-    const im = upd.inline_message;
-    const chatId = String(im.chat_id || upd.chat_id || im.sender_id || "");
-    const buttonId = String(im.aux_data?.button_id || upd.aux_data?.button_id || "");
+  const im = upd.inline_message || upd.inlineMessage || null;
+  if (im && typeof im === "object") {
+    const chatId = String(im.chat_id || upd.chat_id || im.sender_id || upd.sender_id || "");
+    const buttonId = String(
+      im.aux_data?.button_id ||
+      im.button_id ||
+      upd.aux_data?.button_id ||
+      upd.button_id ||
+      ""
+    ).trim();
     return {
       platform: "rubika",
       isCallback: true,
       callbackQueryId: "",
       chatId,
-      userId: String(im.sender_id || chatId),
+      userId: String(im.sender_id || upd.sender_id || chatId),
       firstName: "کاربر روبیکا",
       username: "",
-      text: String(im.text || "").trim(),
+      text: String(im.text || upd.text || "").trim(),
       buttonId,
       messageId: im.message_id ? String(im.message_id) : "",
       isGroup: chatId.startsWith("g"),
@@ -316,11 +517,12 @@ function normalizeRubikaUpdateObject(upd) {
     };
   }
   const chatId = String(upd.chat_id || "");
-  if (!chatId && !upd.new_message && !upd.updated_message && !upd.aux_data) return null;
+  if (!chatId && !upd.new_message && !upd.updated_message && !upd.aux_data && !upd.button_id) return null;
   const nm = upd.new_message || upd.updated_message || {};
   if (String(nm.sender_type || "").toLowerCase() === "bot") return null;
   const buttonId = String(
     nm.aux_data?.button_id ||
+    nm.button_id ||
     upd.aux_data?.button_id ||
     upd.button_id ||
     ""
@@ -329,20 +531,22 @@ function normalizeRubikaUpdateObject(upd) {
   const sticker = nm.sticker || null;
   const fileId = String(file.file_id || sticker?.file_id || "");
   const eventType = String(upd.type || "NewMessage");
-  const resolvedChatId = chatId || String(nm.sender_id || "");
+  const isInlineType = /inline|callback/i.test(eventType);
+  const resolvedChatId = chatId || String(nm.sender_id || upd.sender_id || "");
   const isNewMember = eventType === "AddedToGroup" ||
     Boolean(nm.event_data && String(nm.event_data.type || "").includes("Joined"));
+  const rawText = nm.text !== undefined ? nm.text : (upd.text || "");
   return {
     platform: "rubika",
-    isCallback: Boolean(buttonId),
+    isCallback: Boolean(buttonId || isInlineType),
     callbackQueryId: "",
     chatId: resolvedChatId,
-    userId: String(nm.sender_id || resolvedChatId),
+    userId: String(nm.sender_id || upd.sender_id || resolvedChatId),
     firstName: "کاربر روبیکا",
     username: "",
-    text: eventType === "StartedBot" && !nm.text ? "/start" : String(nm.text || "").trim(),
+    text: eventType === "StartedBot" && !rawText ? "/start" : String(rawText || "").trim(),
     buttonId,
-    messageId: nm.message_id ? String(nm.message_id) : "",
+    messageId: nm.message_id ? String(nm.message_id) : (upd.message_id ? String(upd.message_id) : ""),
     isGroup: resolvedChatId.startsWith("g") || upd.chat_type === "Group" || upd.is_group === true,
     isNewMember,
     fileId,
@@ -407,7 +611,7 @@ function normalizeIncoming(pathname, body) {
   }
 
   // Rubika v3 Inline Keypad Click (receiveInlineMessage)
-  if (body.inline_message) {
+  if (body.inline_message || body.inlineMessage) {
     return normalizeRubikaUpdateObject(body);
   }
 
@@ -416,13 +620,13 @@ function normalizeIncoming(pathname, body) {
     return normalizeRubikaUpdateObject(body.update);
   }
 
-  // Rubika v3 Nested data.update
-  if (body.data && body.data.update) {
-    return normalizeRubikaUpdateObject(body.data.update);
+  // Rubika v3 Nested data.update or data.inline_message
+  if (body.data && (body.data.update || body.data.inline_message || body.data.inlineMessage)) {
+    return normalizeRubikaUpdateObject(body.data.update || body.data);
   }
 
-  // Rubika v3 Direct Update Object (from getUpdates)
-  if (body.chat_id && (body.new_message || body.updated_message || body.type)) {
+  // Rubika v3 Direct Update Object (from getUpdates or direct payload)
+  if (body.chat_id || body.new_message || body.updated_message || body.aux_data || body.button_id || body.type) {
     return normalizeRubikaUpdateObject(body);
   }
 
@@ -441,22 +645,24 @@ function matchesAdminId(adminRaw, userId, chatId) {
 async function processNormalizedEvent(event, env, collectOutbox = false, workerOrigin = "") {
   if (!event || !event.chatId) return { handled: false, reason: "empty_event", pendingActions: [] };
 
-  // Resolve chat_keypad / text-based button click via KV button map
-  if (!event.buttonId && event.text && env.BOT_KV) {
-    const btnMap = await kvGetJson(env, "_btn_map_" + event.platform + "_" + event.chatId, null);
-    if (btnMap && typeof btnMap === "object" && btnMap[event.text]) {
-      event.buttonId = String(btnMap[event.text]);
-      event.isCallback = true;
+  // Resolve chat_keypad / text-based button click via in-memory or KV button map
+  if (!event.buttonId && event.text) {
+    const mapKey = "_btn_map_" + event.platform + "_" + event.chatId;
+    const btnMap = __margoBtnMaps.get(mapKey) || (await kvGetJson(env, mapKey, null));
+    if (btnMap && typeof btnMap === "object") {
+      const cleanTxt = String(event.text).trim();
+      const matchedId = btnMap[cleanTxt] || btnMap[cleanTxt.replace(/[\u200c\u200f]/g, "").trim()];
+      if (matchedId) {
+        event.buttonId = String(matchedId);
+        event.isCallback = true;
+      }
     }
   }
 
-  if (event.messageId && !event.isCallback && env.BOT_KV) {
-    const dedupKey = "seen_" + event.platform + "_" + event.messageId;
-    const already = await env.BOT_KV.get(dedupKey);
-    if (already) {
+  if (event.messageId && !event.isCallback) {
+    if (isDuplicateMessage(event.platform, event.messageId)) {
       return { handled: false, reason: "duplicate", pendingActions: [] };
     }
-    await env.BOT_KV.put(dedupKey, "1", { expirationTtl: 300 });
   }
 
   const outbox = collectOutbox ? [] : null;
@@ -522,10 +728,9 @@ async function pollRubikaUpdates(env) {
     : { limit: 25 };
   const res = await rubikaCall(env.RUBIKA_TOKEN, "getUpdates", reqPayload, env, null, false);
   if (!res || String(res.status || "").toUpperCase() !== "OK") {
-    const lastWarn = await kvGetJson(env, "_rubika_edge_warn_ts", 0);
     const now = Date.now();
-    if (now - Number(lastWarn) > 1800000) {
-      await kvPutJson(env, "_rubika_edge_warn_ts", now, 3600);
+    if (now - __margoLastEdgeLogTs > 1800000) {
+      __margoLastEdgeLogTs = now;
       await appendLog(env, "warn", "rubika:edge", "سرور کلادفلر به روبیکا دسترسی مستقیم ندارد؛ پل زنده اپلیکیشن پیام‌ها را دریافت و پاسخ می‌دهد.");
     }
     return { ok: false, reason: res?.status_det || res?.status || "getUpdates failed", processed: 0 };
@@ -584,127 +789,177 @@ async function handleFileDownloadRoute(code, env) {
 
 export default {
   async fetch(request, env, ctx) {
-    const url = new URL(request.url);
+    try {
+      const url = new URL(request.url);
 
-    if (request.method === "GET") {
-      if (url.pathname.startsWith("/download/")) {
-        const code = url.pathname.replace("/download/", "").trim();
-        return handleFileDownloadRoute(code, env);
-      }
-      if (url.pathname === "/logs") {
-        if (url.searchParams.get("clear") === "1") {
-          await kvPutJson(env, "_margo_logs", []);
+      if (request.method === "GET") {
+        if (url.pathname.startsWith("/download/")) {
+          const code = url.pathname.replace("/download/", "").trim();
+          return await handleFileDownloadRoute(code, env);
+        }
+        if (url.pathname === "/bridge-outbox") {
+          const pendingActions = await drainBridgeOutbox(env);
+          return Response.json({ ok: true, pendingActions });
+        }
+        if (url.pathname === "/logs") {
+          if (url.searchParams.get("clear") === "1") {
+            __margoMemLogs = [];
+            await kvDel(env, "_margo_logs");
+            return Response.json({
+              ok: true,
+              bot: "$safeName",
+              template: "$templateId",
+              runtimeVersion: 5,
+              cleared: true,
+              logs: []
+            });
+          }
+          const kvLogs = await kvGetJson(env, "_margo_logs", []);
+          const combined = [...__margoMemLogs, ...(Array.isArray(kvLogs) ? kvLogs : [])];
+          const seenLogs = new Set();
+          const merged = [];
+          for (const l of combined) {
+            if (!l || typeof l !== "object") continue;
+            const sig = String(l.at || "") + "|" + String(l.source || "") + "|" + String(l.detail || "");
+            if (!seenLogs.has(sig)) {
+              seenLogs.add(sig);
+              merged.push(l);
+            }
+          }
+          merged.sort((a, b) => String(b.at || "").localeCompare(String(a.at || "")));
           return Response.json({
             ok: true,
             bot: "$safeName",
             template: "$templateId",
-            cleared: true,
-            logs: []
+            runtimeVersion: 5,
+            hasTgToken: Boolean(env?.TG_TOKEN),
+            hasRubikaToken: Boolean(env?.RUBIKA_TOKEN),
+            kvQuotaLimited: Date.now() < __margoKvQuotaBlockedUntil,
+            logs: merged.slice(0, 40)
           });
         }
-        const logs = await kvGetJson(env, "_margo_logs", []);
+        if (url.pathname === "/test-rubika") {
+          if (!env?.RUBIKA_TOKEN) {
+            return Response.json({ ok: false, hasRubikaToken: false, rubikaReachable: false, detail: "RUBIKA_TOKEN missing" });
+          }
+          const me = await rubikaCall(env.RUBIKA_TOKEN, "getMe", {}, env, null, false);
+          const reachable = Boolean(me && String(me.status || "").toUpperCase() === "OK");
+          const botObj = me?.data?.bot || {};
+          return Response.json({
+            ok: reachable,
+            hasRubikaToken: true,
+            rubikaReachable: reachable,
+            botTitle: botObj.bot_title || "",
+            username: botObj.username || "",
+            detail: reachable ? "Cloudflare edge connected to botapi.rubika.ir" : (me?.status_det || me?.status || "Cloudflare edge failed to reach botapi.rubika.ir")
+          });
+        }
+        if (url.pathname === "/poll-rubika") {
+          const pollRes = await pollRubikaUpdates(env);
+          return Response.json(pollRes);
+        }
         return Response.json({
           ok: true,
+          studio: "Margo Bot Builder",
+          runtimeVersion: 5,
           bot: "$safeName",
           template: "$templateId",
-          hasTgToken: Boolean(env.TG_TOKEN),
-          hasRubikaToken: Boolean(env.RUBIKA_TOKEN),
-          logs: Array.isArray(logs) ? logs : []
+          platform: env?.BOT_PLATFORM || "DUAL",
+          kvConnected: Boolean(env?.BOT_KV),
+          aiConnected: Boolean(env?.AI),
+          hasTgToken: Boolean(env?.TG_TOKEN),
+          hasRubikaToken: Boolean(env?.RUBIKA_TOKEN),
+          kvQuotaLimited: Date.now() < __margoKvQuotaBlockedUntil,
+          timestamp: new Date().toISOString()
         });
       }
-      if (url.pathname === "/test-rubika") {
-        if (!env.RUBIKA_TOKEN) {
-          return Response.json({ ok: false, hasRubikaToken: false, rubikaReachable: false, detail: "RUBIKA_TOKEN missing" });
+
+      if (request.method !== "POST") {
+        return Response.json({ status: "OK", message: "Method ignored" });
+      }
+
+      let body = {};
+      try {
+        body = await request.json();
+      } catch {
+        await appendLog(env, "warn", "post:" + url.pathname, "Invalid JSON body received");
+        return Response.json({ status: "OK", error: "Invalid JSON" });
+      }
+
+      if (url.pathname === "/tg-admin") {
+        if (!env?.TG_TOKEN || !body || body.auth !== env.TG_TOKEN) {
+          return Response.json({ ok: false, description: "Unauthorized" }, { status: 403 });
         }
-        const me = await rubikaCall(env.RUBIKA_TOKEN, "getMe", {}, env, null, false);
-        const reachable = Boolean(me && String(me.status || "").toUpperCase() === "OK");
-        const botObj = me?.data?.bot || {};
-        return Response.json({
-          ok: reachable,
-          hasRubikaToken: true,
-          rubikaReachable: reachable,
-          botTitle: botObj.bot_title || "",
-          username: botObj.username || "",
-          detail: reachable ? "Cloudflare edge connected to botapi.rubika.ir" : (me?.status_det || me?.status || "Cloudflare edge failed to reach botapi.rubika.ir")
-        });
+        const allowed = new Set(["getMe", "setWebhook", "getWebhookInfo", "deleteWebhook", "sendMessage", "getFile"]);
+        const method = String(body.method || "");
+        if (!allowed.has(method)) {
+          return Response.json({ ok: false, description: "Unsupported method" }, { status: 400 });
+        }
+        const tgResp = await tgCall(env.TG_TOKEN, method, body.payload || {}, env);
+        return Response.json(tgResp || { ok: false, description: "Telegram request failed" });
       }
-      if (url.pathname === "/poll-rubika") {
-        const pollRes = await pollRubikaUpdates(env);
-        return Response.json(pollRes);
+
+      const collectOutbox = url.searchParams.get("bridge") === "1" || request.headers.get("X-Margo-Bridge") === "1";
+
+      if (!collectOutbox) {
+        await appendLog(env, "info", "webhook_hit:" + url.pathname, JSON.stringify(body).slice(0, 240));
       }
+
+      if (Array.isArray(body.updates)) {
+        let processed = 0;
+        const allActions = [];
+        for (const upd of body.updates) {
+          try {
+            const ev = normalizeRubikaUpdateObject(upd);
+            if (ev && ev.chatId) {
+              const r = await processNormalizedEvent(ev, env, collectOutbox, url.origin);
+              if (r.handled) processed++;
+              if (Array.isArray(r.pendingActions)) allActions.push(...r.pendingActions);
+            }
+          } catch (itemErr) {
+            await appendLog(env, "error", "batch_item", itemErr?.message || String(itemErr));
+          }
+        }
+        if (collectOutbox) {
+          const extraQueued = await drainBridgeOutbox(env);
+          if (extraQueued.length > 0) allActions.push(...extraQueued);
+        }
+        return Response.json({ status: "OK", handled: processed > 0, processed, pendingActions: allActions });
+      }
+
+      const event = normalizeIncoming(url.pathname, body);
+      if (!event || !event.chatId) {
+        await appendLog(env, "warn", "webhook:" + url.pathname, "Ignored payload: " + JSON.stringify(body).slice(0, 220));
+        return Response.json({ status: "OK", ignored: true });
+      }
+
+      const result = await processNormalizedEvent(event, env, collectOutbox, url.origin);
+      if (collectOutbox) {
+        const extraQueued = await drainBridgeOutbox(env);
+        if (extraQueued.length > 0) {
+          result.pendingActions = [...(result.pendingActions || []), ...extraQueued];
+        }
+      }
+      return Response.json({ status: "OK", ...result });
+    } catch (fatal) {
+      try {
+        await appendLog(env, "error", "worker_fatal", fatal?.message || String(fatal));
+      } catch {}
       return Response.json({
-        ok: true,
-        studio: "Margo Bot Builder",
-        bot: "$safeName",
-        template: "$templateId",
-        platform: env.BOT_PLATFORM || "DUAL",
-        kvConnected: Boolean(env.BOT_KV),
-        aiConnected: Boolean(env.AI),
-        hasTgToken: Boolean(env.TG_TOKEN),
-        hasRubikaToken: Boolean(env.RUBIKA_TOKEN),
-        timestamp: new Date().toISOString()
+        status: "OK",
+        handled: false,
+        error: fatal?.message || String(fatal),
+        pendingActions: []
       });
     }
-
-    if (request.method !== "POST") {
-      return Response.json({ status: "OK", message: "Method ignored" });
-    }
-
-    let body = {};
-    try {
-      body = await request.json();
-    } catch {
-      await appendLog(env, "warn", "post:" + url.pathname, "Invalid JSON body received");
-      return Response.json({ status: "OK", error: "Invalid JSON" });
-    }
-
-    if (url.pathname === "/tg-admin") {
-      if (!env.TG_TOKEN || !body || body.auth !== env.TG_TOKEN) {
-        return Response.json({ ok: false, description: "Unauthorized" }, { status: 403 });
-      }
-      const allowed = new Set(["getMe", "setWebhook", "getWebhookInfo", "deleteWebhook", "sendMessage", "getFile"]);
-      const method = String(body.method || "");
-      if (!allowed.has(method)) {
-        return Response.json({ ok: false, description: "Unsupported method" }, { status: 400 });
-      }
-      const tgResp = await tgCall(env.TG_TOKEN, method, body.payload || {}, env);
-      return Response.json(tgResp || { ok: false, description: "Telegram request failed" });
-    }
-
-    const collectOutbox = url.searchParams.get("bridge") === "1" || request.headers.get("X-Margo-Bridge") === "1";
-
-    if (!collectOutbox) {
-      await appendLog(env, "info", "webhook_hit:" + url.pathname, JSON.stringify(body).slice(0, 240));
-    }
-
-    if (Array.isArray(body.updates)) {
-      let processed = 0;
-      const allActions = [];
-      for (const upd of body.updates) {
-        const ev = normalizeRubikaUpdateObject(upd);
-        if (ev && ev.chatId) {
-          const r = await processNormalizedEvent(ev, env, collectOutbox, url.origin);
-          if (r.handled) processed++;
-          if (Array.isArray(r.pendingActions)) allActions.push(...r.pendingActions);
-        }
-      }
-      return Response.json({ status: "OK", handled: processed > 0, processed, pendingActions: allActions });
-    }
-
-    const event = normalizeIncoming(url.pathname, body);
-    if (!event || !event.chatId) {
-      await appendLog(env, "warn", "webhook:" + url.pathname, "Ignored payload: " + JSON.stringify(body).slice(0, 220));
-      return Response.json({ status: "OK", ignored: true });
-    }
-
-    const result = await processNormalizedEvent(event, env, collectOutbox, url.origin);
-    return Response.json({ status: "OK", ...result });
   },
 
   async scheduled(event, env, ctx) {
-    if (env.RUBIKA_TOKEN) {
-      await pollRubikaUpdates(env);
-    }
+    try {
+      if (env?.RUBIKA_TOKEN) {
+        await pollRubikaUpdates(env);
+      }
+    } catch {}
   }
 };
 """.trimIndent()

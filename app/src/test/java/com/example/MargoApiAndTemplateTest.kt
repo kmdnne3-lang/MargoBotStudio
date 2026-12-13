@@ -14,6 +14,7 @@ import com.example.domain.model.ApiResult
 import com.example.domain.model.BotBroadcastUser
 import com.example.domain.model.BotPlatform
 import com.example.domain.model.BotStoreProduct
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
@@ -111,10 +112,10 @@ class MargoApiAndTemplateTest {
 
         capturedTypes.clear()
         capturedUrls.clear()
-        val clearRes = rubika.clearWebhookEndpoints("rubika_tok_123")
+        val clearRes = rubika.clearWebhookEndpoints("rubika_tok_123", "https://my-bot.demo.workers.dev/")
         assertTrue(clearRes is ApiResult.Success)
-        assertEquals(listOf("ReceiveUpdate", "ReceiveInlineMessage"), capturedTypes)
-        assertEquals(listOf("", ""), capturedUrls)
+        assertEquals(listOf("ReceiveUpdate", "ReceiveInlineMessage", "ReceiveQuery", "GetSelectionItem"), capturedTypes)
+        assertEquals(listOf("", "", "", ""), capturedUrls)
     }
 
     @Test
@@ -268,24 +269,20 @@ class MargoApiAndTemplateTest {
         }
 
         if (nodeBin != null) {
-            val workerCode = BotTemplateCatalog.generateWorkerScript("anon_chat", "تست مارگو")
-            val b64 = android.util.Base64.encodeToString(workerCode.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP)
-            val aiCode = BotTemplateCatalog.generateWorkerScript("ai_assistant", "تست هوش")
-            val aiB64 = android.util.Base64.encodeToString(aiCode.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP)
-            val tempMailCode = BotTemplateCatalog.generateWorkerScript("temp_mail", "ایمیل موقت")
-            val mailB64 = android.util.Base64.encodeToString(tempMailCode.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP)
-            val storeCode = BotTemplateCatalog.generateWorkerScript("store_panel", "فروشگاه")
-            val storeB64 = android.util.Base64.encodeToString(storeCode.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP)
-            val uploaderCode = BotTemplateCatalog.generateWorkerScript("file_uploader", "آپلودر")
-            val uploaderB64 = android.util.Base64.encodeToString(uploaderCode.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP)
-            val currencyCode = BotTemplateCatalog.generateWorkerScript("currency_crypto", "ارز")
-            val currencyB64 = android.util.Base64.encodeToString(currencyCode.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP)
-            val musicCode = BotTemplateCatalog.generateWorkerScript("music_finder", "موزیک")
-            val musicB64 = android.util.Base64.encodeToString(musicCode.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP)
-            val mediaCode = BotTemplateCatalog.generateWorkerScript("media_info", "یوتیوب")
-            val mediaB64 = android.util.Base64.encodeToString(mediaCode.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP)
-            val guardCode = BotTemplateCatalog.generateWorkerScript("group_guard", "ضدلینک")
-            val guardB64 = android.util.Base64.encodeToString(guardCode.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP)
+            val allB64 = BotTemplateCatalog.allTemplates.associate { tpl ->
+                val code = BotTemplateCatalog.generateWorkerScript(tpl.id, tpl.titleFa)
+                tpl.id to android.util.Base64.encodeToString(code.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP)
+            }
+            val b64 = allB64.getValue("anon_chat")
+            val aiB64 = allB64.getValue("ai_assistant")
+            val mailB64 = allB64.getValue("temp_mail")
+            val storeB64 = allB64.getValue("store_panel")
+            val uploaderB64 = allB64.getValue("file_uploader")
+            val currencyB64 = allB64.getValue("currency_crypto")
+            val musicB64 = allB64.getValue("music_finder")
+            val mediaB64 = allB64.getValue("media_info")
+            val guardB64 = allB64.getValue("group_guard")
+            val b64MapJson = JSONObject(allB64).toString()
 
             val harness = """
                 import assert from 'node:assert/strict';
@@ -328,6 +325,9 @@ class MargoApiAndTemplateTest {
                   }
                   if (u.startsWith('https://api.mail.tm/token')) {
                     return new Response(JSON.stringify({ token: 'mail_jwt_1' }), { status: 200 });
+                  }
+                  if (u.startsWith('https://api.mail.tm/messages/')) {
+                    return new Response(JSON.stringify({ id: 'm1', from: { address: 'a@b.com' }, subject: 'کد تایید', text: 'متن پیام کد: 1234' }), { status: 200 });
                   }
                   if (u.startsWith('https://api.mail.tm/messages')) {
                     return new Response(JSON.stringify({ 'hydra:member': [{ id: 'm1', from: { address: 'a@b.com' }, subject: 'کد تایید', intro: 'کد: 1234' }] }), { status: 200 });
@@ -515,6 +515,197 @@ class MargoApiAndTemplateTest {
                 }), grdEnv, {})).json();
                 assert.ok(grdLock.pendingActions[0].payload.text.includes('قفل ارسال لینک'));
 
+                // 11. Zero-waste KV put count check (dedup & info logs must NOT write to KV)
+                const countedKeys = [];
+                const countWorker = await loadWorker('$mailB64');
+                const countEnv = {
+                  ...makeEnv(),
+                  BOT_KV: {
+                    get: async (k) => kvMap.has(k) ? kvMap.get(k) : null,
+                    put: async (k, v) => { countedKeys.push(k); kvMap.set(k, v); },
+                    delete: async (k) => { kvMap.delete(k); }
+                  }
+                };
+                await countWorker.fetch(new Request('https://w.example.workers.dev/receiveUpdate?bridge=1', {
+                  method: 'POST',
+                  body: JSON.stringify({ type: 'NewMessage', chat_id: 'b0CNT1', new_message: { message_id: 801, text: '/start', sender_id: 'u0CNT1' } })
+                }), countEnv, {});
+                assert.ok(!countedKeys.some(k => k.startsWith('seen_')), 'seen_ must stay in-memory, not KV');
+                assert.ok(!countedKeys.includes('_margo_logs'), 'info logs must not burn KV writes');
+                // Repeating identical /start menu should diff-skip _btn_map_rubika_ write
+                const putsAfterFirst = countedKeys.length;
+                await countWorker.fetch(new Request('https://w.example.workers.dev/receiveUpdate?bridge=1', {
+                  method: 'POST',
+                  body: JSON.stringify({ type: 'NewMessage', chat_id: 'b0CNT1', new_message: { message_id: 802, text: '/start', sender_id: 'u0CNT1' } })
+                }), countEnv, {});
+                assert.equal(countedKeys.length, putsAfterFirst, 'identical button map should skip redundant KV put');
+
+                // 12. KV put() daily limit exceeded resilience across Temp Mail, Store, Entertainment & AI
+                const makeQuotaExceededEnv = (extra = {}, aiKey = '') => ({
+                  TG_TOKEN: '12345:TG_SECRET',
+                  RUBIKA_TOKEN: 'RUBIKA_SECRET',
+                  BOT_PLATFORM: 'DUAL',
+                  ADMIN_CHAT_ID: 'u0ADMIN',
+                  AI_API_KEY: aiKey,
+                  EXTRA_CONFIG: JSON.stringify(extra),
+                  BOT_KV: {
+                    get: async () => null,
+                    put: async () => { throw new Error('KV put() limit exceeded for the day.'); },
+                    delete: async () => { throw new Error('KV delete limit exceeded for the day.'); }
+                  }
+                });
+
+                const qMailWorker = await loadWorker('$mailB64');
+                const qMailEnv = makeQuotaExceededEnv();
+                const qMailStart = await (await qMailWorker.fetch(new Request('https://w.example.workers.dev/receiveUpdate?bridge=1', {
+                  method: 'POST',
+                  body: JSON.stringify({ type: 'NewMessage', chat_id: 'b0Q1', new_message: { message_id: 901, text: '/start', sender_id: 'u0Q1' } })
+                }), qMailEnv, {})).json();
+                assert.ok(!qMailStart.pendingActions[0].payload.text.includes('خطای داخلی ربات'));
+                // Click inline_keypad button using inline_message format even with KV quota exhausted!
+                const qMailCreate = await (await qMailWorker.fetch(new Request('https://w.example.workers.dev/receiveUpdate?bridge=1', {
+                  method: 'POST',
+                  body: JSON.stringify({ inline_message: { chat_id: 'b0Q1', sender_id: 'u0Q1', text: 'ساخت ایمیل موقت جدید', message_id: '901', aux_data: { button_id: 'mail_new' } } })
+                }), qMailEnv, {})).json();
+                assert.ok(qMailCreate.pendingActions[0].payload.text.includes('@mailtest.tm'), 'Temp Mail must create email even if KV quota exceeded');
+                const qMailInbox = await (await qMailWorker.fetch(new Request('https://w.example.workers.dev/receiveUpdate?bridge=1', {
+                  method: 'POST',
+                  body: JSON.stringify({ inline_message: { chat_id: 'b0Q1', sender_id: 'u0Q1', text: 'بررسی صندوق ورودی', message_id: '902', aux_data: { button_id: 'mail_inbox' } } })
+                }), qMailEnv, {})).json();
+                assert.ok(qMailInbox.pendingActions[0].payload.text.includes('کد: 1234'), 'Temp Mail inbox must work via memory fallback');
+
+                const qStoreWorker = await loadWorker('$storeB64');
+                const qStoreEnv = makeQuotaExceededEnv();
+                const qShopList = await (await qStoreWorker.fetch(new Request('https://w.example.workers.dev/receiveUpdate?bridge=1', {
+                  method: 'POST',
+                  body: JSON.stringify({ inline_message: { chat_id: 'b0QS1', sender_id: 'u0QS1', aux_data: { button_id: 'shop_list' }, message_id: '910' } })
+                }), qStoreEnv, {})).json();
+                assert.ok(qShopList.pendingActions[0].payload.text.includes('لیست محصولات'));
+                const qAddItem = await (await qStoreWorker.fetch(new Request('https://w.example.workers.dev/receiveUpdate?bridge=1', {
+                  method: 'POST',
+                  body: JSON.stringify({ inline_message: { chat_id: 'b0QS1', sender_id: 'u0QS1', aux_data: { button_id: 'add_p1' }, message_id: '911' } })
+                }), qStoreEnv, {})).json();
+                assert.ok(qAddItem.pendingActions[0].payload.text.includes('به سبد خرید اضافه شد'));
+                const qCart = await (await qStoreWorker.fetch(new Request('https://w.example.workers.dev/receiveUpdate?bridge=1', {
+                  method: 'POST',
+                  body: JSON.stringify({ inline_message: { chat_id: 'b0QS1', sender_id: 'u0QS1', aux_data: { button_id: 'shop_cart' }, message_id: '912' } })
+                }), qStoreEnv, {})).json();
+                assert.ok(qCart.pendingActions[0].payload.text.includes('سبد خرید شما'));
+
+                // 13. Webhook-to-Bridge Outbox fallback when Rubika sends POST /receiveInlineMessage & edge is blocked
+                const prevFetch = globalThis.fetch;
+                globalThis.fetch = async (url, opts) => {
+                  if (String(url).includes('botapi.rubika.ir')) {
+                    throw new Error('Edge blocked');
+                  }
+                  return prevFetch(url, opts);
+                };
+                const entCodeB64 = '${android.util.Base64.encodeToString(BotTemplateCatalog.generateWorkerScript("entertainment_quiz", "سرگرمی").toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP)}';
+                const entWorker = await loadWorker(entCodeB64);
+                const entEnv = makeQuotaExceededEnv();
+                const directInlineResp = await (await entWorker.fetch(new Request('https://w.example.workers.dev/receiveInlineMessage', {
+                  method: 'POST',
+                  body: JSON.stringify({ inline_message: { chat_id: 'b0ENT1', sender_id: 'u0ENT1', aux_data: { button_id: 'ent_fal' }, message_id: '950' } })
+                }), entEnv, {})).json();
+                assert.equal(directInlineResp.handled, true);
+                const outboxDrain1 = await (await entWorker.fetch(new Request('https://w.example.workers.dev/bridge-outbox'), entEnv, {})).json();
+                assert.equal(outboxDrain1.pendingActions.length, 1);
+                assert.ok(outboxDrain1.pendingActions[0].payload.text.includes('فال حافظ شما'));
+                const outboxDrain2 = await (await entWorker.fetch(new Request('https://w.example.workers.dev/bridge-outbox'), entEnv, {})).json();
+                assert.equal(outboxDrain2.pendingActions.length, 0);
+                globalThis.fetch = prevFetch;
+
+                // 14. Batch updates + runtimeVersion=5 + ALL 14 templates verified under KV quota exhaustion
+                const allTemplatesB64 = $b64MapJson;
+                const templateIds = Object.keys(allTemplatesB64);
+                assert.equal(templateIds.length, 14);
+                for (const tplId of templateIds) {
+                  const tplWorker = await loadWorker(allTemplatesB64[tplId]);
+                  const qEnv = makeQuotaExceededEnv(
+                    { CUSTOM_GREETING: 'سلام تست', REQUIRED_CHANNEL: '', CUSTOM_RATE_API: 'https://api.custom-rates.test/rates.json' },
+                    'AIza_TEST_KEY'
+                  );
+                  const h = await (await tplWorker.fetch(new Request('https://w.example.workers.dev/'), qEnv, {})).json();
+                  assert.equal(h.runtimeVersion, 5, 'Expected runtimeVersion 5 on ' + tplId);
+
+                  // Send batch with 2 updates (/start + secondary command/button) under quota exhaustion
+                  const batchRespRaw = await tplWorker.fetch(new Request('https://w.example.workers.dev/receiveUpdate?bridge=1', {
+                    method: 'POST',
+                    body: JSON.stringify({
+                      updates: [
+                        { type: 'NewMessage', chat_id: 'b0ALL_' + tplId, new_message: { message_id: 2001, text: '/start', sender_id: 'u0ALL_' + tplId } },
+                        { type: 'NewMessage', chat_id: 'b0ALL_' + tplId, new_message: { message_id: 2002, text: 'تست پیام', sender_id: 'u0ALL_' + tplId } }
+                      ]
+                    })
+                  }), qEnv, {});
+                  assert.equal(batchRespRaw.status, 200, 'Expected HTTP 200 for ' + tplId);
+                  const batchResp = await batchRespRaw.json();
+                  assert.equal(batchResp.status, 'OK');
+                  assert.ok(batchResp.pendingActions.length >= 1, 'Expected at least 1 reply in ' + tplId);
+                  for (const act of batchResp.pendingActions) {
+                    const txt = String(act?.payload?.text || '');
+                    assert.ok(!txt.includes('KV put() limit exceeded'), tplId + ' leaked KV error: ' + txt);
+                    assert.ok(!txt.includes('خطای داخلی ربات'), tplId + ' crashed internally: ' + txt);
+                  }
+                }
+
+                // 15. Anon chat full matching & stop flow under KV put() quota exceeded
+                const anonQWorker = await loadWorker('$b64');
+                const anonQEnv = makeQuotaExceededEnv();
+                const a1Find = await (await anonQWorker.fetch(new Request('https://w.example.workers.dev/receiveUpdate?bridge=1', {
+                  method: 'POST',
+                  body: JSON.stringify({ inline_message: { chat_id: 'b0A1', sender_id: 'u0A1', aux_data: { button_id: 'anon_find' }, message_id: '3001' } })
+                }), anonQEnv, {})).json();
+                assert.ok(a1Find.pendingActions[0].payload.text.includes('در حال جستجوی مخاطب ناشناس'));
+                const a2Find = await (await anonQWorker.fetch(new Request('https://w.example.workers.dev/receiveUpdate?bridge=1', {
+                  method: 'POST',
+                  body: JSON.stringify({ inline_message: { chat_id: 'b0A2', sender_id: 'u0A2', aux_data: { button_id: 'anon_find' }, message_id: '3002' } })
+                }), anonQEnv, {})).json();
+                assert.equal(a2Find.pendingActions.length, 2, 'Both users must receive match notification');
+                const a1Stop = await (await anonQWorker.fetch(new Request('https://w.example.workers.dev/receiveUpdate?bridge=1', {
+                  method: 'POST',
+                  body: JSON.stringify({ inline_message: { chat_id: 'b0A1', sender_id: 'u0A1', aux_data: { button_id: 'anon_stop' }, message_id: '3003' } })
+                }), anonQEnv, {})).json();
+                assert.ok(a1Stop.pendingActions.some(a => a.payload.text.includes('پایان یافت')));
+
+                // 16. Remaining templates specific flows (support_ticket, channel_broadcaster, force_join_referral, custom_worker)
+                const supWorker = await loadWorker(allTemplatesB64['support_ticket']);
+                const supEnv = makeEnv();
+                const supCreate = await (await supWorker.fetch(new Request('https://w.example.workers.dev/receiveUpdate?bridge=1', {
+                  method: 'POST',
+                  body: JSON.stringify({ type: 'NewMessage', chat_id: 'b0SUP1', new_message: { message_id: 4001, text: 'سوال درباره سفارش', sender_id: 'u0SUP1' } })
+                }), supEnv, {})).json();
+                assert.ok(supCreate.pendingActions.some(a => a.payload.text.includes('تیکت شما با کد')));
+
+                const chWorker = await loadWorker(allTemplatesB64['channel_broadcaster']);
+                const chEnv = makeEnv();
+                const chRule = await (await chWorker.fetch(new Request('https://w.example.workers.dev/receiveUpdate?bridge=1', {
+                  method: 'POST',
+                  body: JSON.stringify({ type: 'NewMessage', chat_id: 'u0ADMIN', new_message: { message_id: 4010, text: '/addrule قیمت | ۱۰۰ هزار', sender_id: 'u0ADMIN' } })
+                }), chEnv, {})).json();
+                assert.ok(chRule.pendingActions[0].payload.text.includes('ذخیره شد'));
+                const chMatch = await (await chWorker.fetch(new Request('https://w.example.workers.dev/receiveUpdate?bridge=1', {
+                  method: 'POST',
+                  body: JSON.stringify({ type: 'NewMessage', chat_id: 'b0CHU1', new_message: { message_id: 4011, text: 'قیمت چنده؟', sender_id: 'u0CHU1' } })
+                }), chEnv, {})).json();
+                assert.equal(chMatch.pendingActions[0].payload.text, '۱۰۰ هزار');
+
+                const fjWorker = await loadWorker(allTemplatesB64['force_join_referral']);
+                const fjEnv = makeEnv({ REQUIRED_CHANNEL: '' });
+                const fjRef = await (await fjWorker.fetch(new Request('https://w.example.workers.dev/receiveUpdate?bridge=1', {
+                  method: 'POST',
+                  body: JSON.stringify({ type: 'NewMessage', chat_id: 'b0FJ2', new_message: { message_id: 4020, text: '/start ref_u0FJ1', sender_id: 'u0FJ2' } })
+                }), fjEnv, {})).json();
+                assert.ok(fjRef.pendingActions.some(a => a.payload.text.includes('تعداد دعوت‌های موفق شما')));
+
+                const cusWorker = await loadWorker(allTemplatesB64['custom_worker']);
+                const cusEnv = makeEnv({ CUSTOM_GREETING: 'خوش آمدید به ربات اختصاصی' });
+                const cusPing = await (await cusWorker.fetch(new Request('https://w.example.workers.dev/receiveUpdate?bridge=1', {
+                  method: 'POST',
+                  body: JSON.stringify({ inline_message: { chat_id: 'b0CUS1', sender_id: 'u0CUS1', aux_data: { button_id: 'btn_ping' }, message_id: '4030' } })
+                }), cusEnv, {})).json();
+                assert.ok(cusPing.pendingActions[0].payload.text.includes('پونگ'));
+
                 console.log('WORKER_RUNTIME_OK');
             """.trimIndent()
 
@@ -696,6 +887,307 @@ class MargoApiAndTemplateTest {
             assertTrue(pauseRes is ApiResult.Success)
             assertEquals(false, lastSubdomainEnabled)
             assertEquals(false, (pauseRes as ApiResult.Success).data.isActive)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun `live bridge preserves inline_keypad when chat_keypad fails and drains bridge outbox on idle cycles`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val credsStore = CredentialsStore(context)
+        val db = Room.inMemoryDatabaseBuilder(context, MargoDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val sentPayloads = mutableListOf<JSONObject>()
+            var getUpdatesCalls = 0
+            val client = fakeClient { req, bodyStr ->
+                val url = req.url.toString()
+                when {
+                    url.endsWith("/getUpdates") -> {
+                        getUpdatesCalls++
+                        if (getUpdatesCalls == 1) {
+                            200 to """
+                                {
+                                  "status": "OK",
+                                  "data": {
+                                    "next_offset_id": "off_next",
+                                    "updates": [
+                                      { "inline_message": { "chat_id": "b0BTN", "sender_id": "u0BTN", "aux_data": { "button_id": "ent_fal" } } }
+                                    ]
+                                  }
+                                }
+                            """.trimIndent()
+                        } else {
+                            200 to """{"status": "OK", "data": {"next_offset_id": "off_next", "updates": []}}"""
+                        }
+                    }
+                    url.contains("/receiveUpdate?bridge=1") -> {
+                        200 to """
+                            {
+                              "status": "OK",
+                              "handled": true,
+                              "pendingActions": [
+                                {
+                                  "method": "sendMessage",
+                                  "payload": {
+                                    "chat_id": "b0BTN",
+                                    "text": "فال حافظ شما",
+                                    "inline_keypad": {"rows": [{"buttons": [{"id": "ent_fal", "type": "Simple", "button_text": "فال"}]}]},
+                                    "chat_keypad": {"rows": [{"buttons": [{"id": "ent_fal", "type": "Simple", "button_text": "فال"}]}], "resize_keyboard": true},
+                                    "chat_keypad_type": "New"
+                                  }
+                                }
+                              ]
+                            }
+                        """.trimIndent()
+                    }
+                    url.endsWith("/bridge-outbox") -> {
+                        200 to """
+                            {
+                              "ok": true,
+                              "pendingActions": [
+                                { "method": "sendMessage", "payload": { "chat_id": "b0OUT", "text": "پاسخ صف وب‌هوک" } }
+                              ]
+                            }
+                        """.trimIndent()
+                    }
+                    url.contains("botapi.rubika.ir") && url.endsWith("/sendMessage") -> {
+                        val j = JSONObject(bodyStr)
+                        sentPayloads += j
+                        if (j.has("chat_keypad")) {
+                            200 to """{"status": "INVALID_INPUT", "status_det": "chat_keypad rejected"}"""
+                        } else {
+                            200 to """{"status": "OK", "data": {"message_id": "m_ok"}}"""
+                        }
+                    }
+                    else -> 200 to """{"status": "OK"}"""
+                }
+            }
+
+            val repo = BotRepository(
+                credentialsStore = credsStore,
+                botDao = db.deployedBotDao(),
+                cloudflareApi = CloudflareApiClient(client = client),
+                telegramApi = TelegramBotApiClient(client = client),
+                rubikaApi = RubikaBotApiClient(client = client)
+            )
+            val bot = DeployedBotEntity(
+                id = "bot_bridge_1",
+                displayName = "تست",
+                workerName = "test-bot",
+                workerUrl = "https://test-bot.margo.workers.dev",
+                platformName = BotPlatform.RUBIKA.name,
+                templateId = "entertainment_quiz",
+                telegramToken = "",
+                telegramUsername = "",
+                rubikaToken = "RUB_TOK",
+                rubikaUsername = "test_bot",
+                kvNamespaceId = "kv_t",
+                adminChatId = "",
+                aiApiKey = "",
+                extraConfigJson = "{}",
+                workerScript = "",
+                webhookStatusMessage = "فعال",
+                lastDeployedAt = 1L,
+                isActive = true
+            )
+
+            // Cycle 1: inline_message delivered via getUpdates, fallback strips chat_keypad but KEEPS inline_keypad
+            val r1 = repo.pollRubikaAndForwardToWorker(bot, null)
+            assertTrue(r1 is ApiResult.Success)
+            assertEquals(1, (r1 as ApiResult.Success).data.repliedCount)
+            assertTrue(sentPayloads.any { it.getString("chat_id") == "b0BTN" && it.has("inline_keypad") && !it.has("chat_keypad") })
+
+            // Cycles 2-4: idle cycles drain /bridge-outbox on cycle % 3 == 0 (cycle 3)
+            repo.pollRubikaAndForwardToWorker(bot, "off_next")
+            val r3 = repo.pollRubikaAndForwardToWorker(bot, "off_next")
+            assertTrue(r3 is ApiResult.Success)
+            assertEquals(1, (r3 as ApiResult.Success).data.repliedCount)
+            assertTrue(sentPayloads.any { it.getString("chat_id") == "b0OUT" && it.getString("text") == "پاسخ صف وب‌هوک" })
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun `pollRubikaAndForwardToWorker batches multiple updates in a single HTTP request`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val credsStore = CredentialsStore(context)
+        val db = Room.inMemoryDatabaseBuilder(context, MargoDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            var workerBridgePosts = 0
+            var receivedBatchSize = 0
+            val sentMsgs = mutableListOf<String>()
+            val client = fakeClient { req, bodyStr ->
+                val url = req.url.toString()
+                when {
+                    url.endsWith("/getUpdates") -> {
+                        200 to """
+                            {
+                              "status": "OK",
+                              "data": {
+                                "next_offset_id": "off_batch",
+                                "updates": [
+                                  { "type": "NewMessage", "chat_id": "b01", "new_message": { "message_id": 1, "text": "/start", "sender_id": "u01" } },
+                                  { "type": "NewMessage", "chat_id": "b02", "new_message": { "message_id": 2, "text": "/start", "sender_id": "u02" } },
+                                  { "type": "NewMessage", "chat_id": "b03", "new_message": { "message_id": 3, "text": "/start", "sender_id": "u03" } }
+                                ]
+                              }
+                            }
+                        """.trimIndent()
+                    }
+                    url.contains("/receiveUpdate?bridge=1") -> {
+                        workerBridgePosts++
+                        val j = JSONObject(bodyStr)
+                        receivedBatchSize = j.getJSONArray("updates").length()
+                        200 to """
+                            {
+                              "status": "OK",
+                              "handled": true,
+                              "pendingActions": [
+                                { "method": "sendMessage", "payload": { "chat_id": "b01", "text": "پاسخ ۱" } },
+                                { "method": "sendMessage", "payload": { "chat_id": "b02", "text": "پاسخ ۲" } },
+                                { "method": "sendMessage", "payload": { "chat_id": "b03", "text": "پاسخ ۳" } }
+                              ]
+                            }
+                        """.trimIndent()
+                    }
+                    url.contains("botapi.rubika.ir") && url.endsWith("/sendMessage") -> {
+                        sentMsgs += bodyStr
+                        200 to """{"status": "OK", "data": {"message_id": "r_ok"}}"""
+                    }
+                    else -> 200 to """{"status": "OK"}"""
+                }
+            }
+            val repo = BotRepository(
+                credentialsStore = credsStore,
+                botDao = db.deployedBotDao(),
+                cloudflareApi = CloudflareApiClient(client = client),
+                telegramApi = TelegramBotApiClient(client = client),
+                rubikaApi = RubikaBotApiClient(client = client)
+            )
+            val bot = DeployedBotEntity(
+                id = "bot_batch_1",
+                displayName = "بچ",
+                workerName = "batch-bot",
+                workerUrl = "https://batch-bot.margo.workers.dev",
+                platformName = BotPlatform.RUBIKA.name,
+                templateId = "anon_chat",
+                telegramToken = "",
+                telegramUsername = "",
+                rubikaToken = "RUB_BATCH",
+                rubikaUsername = "batch_bot",
+                kvNamespaceId = "kv_b",
+                adminChatId = "",
+                aiApiKey = "",
+                extraConfigJson = "{}",
+                workerScript = "",
+                webhookStatusMessage = "فعال",
+                lastDeployedAt = 1L,
+                isActive = true
+            )
+            val res = repo.pollRubikaAndForwardToWorker(bot, null)
+            assertTrue(res is ApiResult.Success)
+            val data = (res as ApiResult.Success).data
+            assertEquals(1, workerBridgePosts)
+            assertEquals(3, receivedBatchSize)
+            assertEquals(3, data.receivedCount)
+            assertEquals(3, data.repliedCount)
+            assertEquals(3, sentMsgs.size)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun `autoUpgradeOutdatedBotsIfNeeded upgrades workers missing MARGO_RT_VER=5 and skips current ones`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val credsStore = CredentialsStore(context)
+        credsStore.saveCloudflareConfig("cf_tok_up", "acc_up", "TestAcc", "margo", true)
+        val db = Room.inMemoryDatabaseBuilder(context, MargoDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val uploadedWorkers = mutableListOf<String>()
+            var cronSetForOldBot = ""
+            val client = fakeClient { req, bodyStr ->
+                val path = req.url.encodedPath
+                when {
+                    path.endsWith("/secrets") -> 200 to """{"success":true,"errors":[],"result":{"name":"s"}}"""
+                    path.endsWith("/schedules") -> {
+                        cronSetForOldBot = bodyStr
+                        200 to """{"success":true,"errors":[],"result":[]}"""
+                    }
+                    path.contains("/workers/scripts/") -> {
+                        uploadedWorkers += path.substringAfterLast("/")
+                        200 to """{"success":true,"errors":[],"result":{"id":"ok"}}"""
+                    }
+                    else -> 200 to """{"success":true,"errors":[]}"""
+                }
+            }
+            val dao = db.deployedBotDao()
+            dao.upsert(
+                DeployedBotEntity(
+                    id = "old_1",
+                    displayName = "چت قدیمی",
+                    workerName = "old-anon-bot",
+                    workerUrl = "https://old-anon-bot.margo.workers.dev",
+                    platformName = BotPlatform.RUBIKA.name,
+                    templateId = "anon_chat",
+                    telegramToken = "",
+                    telegramUsername = "",
+                    rubikaToken = "RUB_OLD",
+                    rubikaUsername = "old_bot",
+                    kvNamespaceId = "kv_old",
+                    adminChatId = "",
+                    aiApiKey = "",
+                    extraConfigJson = "{}",
+                    workerScript = "// old runtime v4",
+                    webhookStatusMessage = "فعال",
+                    lastDeployedAt = 1L,
+                    isActive = true
+                )
+            )
+            dao.upsert(
+                DeployedBotEntity(
+                    id = "new_1",
+                    displayName = "ایمیل جدید",
+                    workerName = "new-mail-bot",
+                    workerUrl = "https://new-mail-bot.margo.workers.dev",
+                    platformName = BotPlatform.RUBIKA.name,
+                    templateId = "temp_mail",
+                    telegramToken = "",
+                    telegramUsername = "",
+                    rubikaToken = "RUB_NEW",
+                    rubikaUsername = "new_bot",
+                    kvNamespaceId = "kv_new",
+                    adminChatId = "",
+                    aiApiKey = "",
+                    extraConfigJson = "{}",
+                    workerScript = BotTemplateCatalog.generateWorkerScript("temp_mail", "ایمیل جدید"),
+                    webhookStatusMessage = "فعال",
+                    lastDeployedAt = 2L,
+                    isActive = true
+                )
+            )
+            val repo = BotRepository(
+                credentialsStore = credsStore,
+                botDao = dao,
+                cloudflareApi = CloudflareApiClient(client = client),
+                telegramApi = TelegramBotApiClient(client = client),
+                rubikaApi = RubikaBotApiClient(client = client)
+            )
+            val upgradedCount = repo.autoUpgradeOutdatedBotsIfNeeded()
+            assertEquals(1, upgradedCount)
+            assertEquals(listOf("old-anon-bot"), uploadedWorkers)
+            assertTrue(cronSetForOldBot.replace("\\/", "/").contains("*/15 * * * *"))
+
+            val secondRun = repo.autoUpgradeOutdatedBotsIfNeeded()
+            assertEquals(0, secondRun)
         } finally {
             db.close()
         }

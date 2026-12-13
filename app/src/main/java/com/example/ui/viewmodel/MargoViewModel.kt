@@ -29,9 +29,8 @@ import com.example.domain.model.CloudflareKvPair
 import com.example.domain.model.CloudflareWorkerSummary
 import com.example.domain.model.WebhookDiagnostic
 import com.example.domain.model.WorkerLogEntry
+import com.example.service.RubikaBridgeCoordinator
 import com.example.service.RubikaBridgeService
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -40,7 +39,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
@@ -107,14 +105,32 @@ class MargoViewModel(application: Application) : AndroidViewModel(application) {
     private val _uiState = MutableStateFlow(MargoUiState())
     val uiState: StateFlow<MargoUiState> = _uiState.asStateFlow()
 
-    private var rubikaBridgeJob: Job? = null
-    private var autoBridgeJob: Job? = null
-    private val preparedPollingBotIds = mutableSetOf<String>()
+    private var autoUpgradeTriggered = false
 
     val templates: List<BotTemplate> = BotTemplateCatalog.allTemplates
 
     init {
+        observeLiveBridgeCoordinator()
         startAutoRubikaBridgeObserver()
+    }
+
+    private fun observeLiveBridgeCoordinator() {
+        viewModelScope.launch {
+            RubikaBridgeCoordinator.state.collect { live ->
+                _uiState.update { cur ->
+                    cur.copy(
+                        isRubikaBridgeActive = live.isRubikaBridgeActive,
+                        isAutoBridgeRunning = live.isAutoBridgeRunning,
+                        activeAutoBridgeBotsCount = live.activeAutoBridgeBotsCount,
+                        rubikaBridgeBotId = live.rubikaBridgeBotId,
+                        rubikaBridgeBotName = live.rubikaBridgeBotName,
+                        rubikaBridgeStatus = live.rubikaBridgeStatus ?: cur.rubikaBridgeStatus,
+                        rubikaBridgeForwardedCount = live.rubikaBridgeForwardedCount,
+                        rubikaBridgeOffsets = live.rubikaBridgeOffsets
+                    )
+                }
+            }
+        }
     }
 
     private fun startAutoRubikaBridgeObserver() {
@@ -123,101 +139,38 @@ class MargoViewModel(application: Application) : AndroidViewModel(application) {
                 repository.credentialsFlow,
                 repository.deployedBotsFlow
             ) { creds, bots ->
-                creds.autoRubikaBridge to bots.filter { it.rubikaToken.isNotBlank() && it.isActive }
+                Triple(creds.isVerified, creds.autoRubikaBridge, bots.filter { it.rubikaToken.isNotBlank() && it.isActive })
             }
                 .distinctUntilChanged { a, b ->
                     a.first == b.first &&
-                        a.second.map { it.id + it.rubikaToken + it.workerUrl } ==
-                        b.second.map { it.id + it.rubikaToken + it.workerUrl }
+                        a.second == b.second &&
+                        a.third.map { "${it.id}:${it.lastDeployedAt}:${it.rubikaToken}:${it.workerUrl}" } ==
+                        b.third.map { "${it.id}:${it.lastDeployedAt}:${it.rubikaToken}:${it.workerUrl}" }
                 }
-                .collect { (autoEnabled, rubikaBots) ->
-                    autoBridgeJob?.cancel()
-                    autoBridgeJob = null
-                    if (!autoEnabled || rubikaBots.isEmpty()) {
-                        _uiState.update {
-                            it.copy(
-                                isAutoBridgeRunning = false,
-                                activeAutoBridgeBotsCount = 0,
-                                isRubikaBridgeActive = rubikaBridgeJob?.isActive == true
-                            )
+                .collect { (cfVerified, autoEnabled, rubikaBots) ->
+                    if (cfVerified && !autoUpgradeTriggered) {
+                        autoUpgradeTriggered = true
+                        launch {
+                            val count = repository.autoUpgradeOutdatedBotsIfNeeded()
+                            if (count > 0) {
+                                _uiState.update {
+                                    it.copy(snackbarMessage = "هسته $count ربات به‌طور خودکار به نسخه سریع و ضدخطا بروزرسانی شد")
+                                }
+                            }
                         }
-                        if (rubikaBridgeJob?.isActive != true) {
+                    }
+
+                    if (!autoEnabled || rubikaBots.isEmpty()) {
+                        if (!autoEnabled && RubikaBridgeCoordinator.state.value.manualBotId == null) {
                             RubikaBridgeService.stop(getApplication())
                         }
                         return@collect
                     }
 
-                    // Keep one unified always-on auto bridge for all active Rubika bots
-                    rubikaBridgeJob?.cancel()
-                    rubikaBridgeJob = null
-                    _uiState.update {
-                        it.copy(
-                            isAutoBridgeRunning = true,
-                            isRubikaBridgeActive = true,
-                            activeAutoBridgeBotsCount = rubikaBots.size,
-                            rubikaBridgeBotId = rubikaBots.firstOrNull()?.id,
-                            rubikaBridgeBotName = if (rubikaBots.size == 1) rubikaBots.first().displayName else "${rubikaBots.size} ربات روبیکا",
-                            rubikaBridgeStatus = "🟢 پل زنده خودکار فعال برای ${rubikaBots.size} ربات روبیکا (پاسخ آنی)"
-                        )
-                    }
-                    RubikaBridgeService.startOrUpdate(
+                    RubikaBridgeService.startAutoBridge(
                         getApplication(),
                         "پل زنده خودکار برای ${rubikaBots.size} ربات روبیکا فعال است"
                     )
-
-                    autoBridgeJob = viewModelScope.launch {
-                        for (b in rubikaBots) {
-                            if (preparedPollingBotIds.add(b.id)) {
-                                repository.rubikaApi.clearWebhookEndpoints(b.rubikaToken, b.workerUrl)
-                            }
-                        }
-                        while (isActive) {
-                            var cycleReplied = 0
-                            var cycleReceived = 0
-                            var lastCycleErr = ""
-                            for (b in rubikaBots) {
-                                if (!isActive) break
-                                val offset = _uiState.value.rubikaBridgeOffsets[b.id]
-                                when (val res = repository.pollRubikaAndForwardToWorker(b, offset)) {
-                                    is ApiResult.Success -> {
-                                        val r = res.data
-                                        cycleReplied += r.repliedCount
-                                        cycleReceived += r.receivedCount
-                                        if (r.lastError.isNotBlank()) lastCycleErr = r.lastError
-                                        if (r.nextOffsetId.isNotBlank()) {
-                                            _uiState.update {
-                                                it.copy(rubikaBridgeOffsets = it.rubikaBridgeOffsets + (b.id to r.nextOffsetId))
-                                            }
-                                        }
-                                    }
-                                    is ApiResult.Error -> {
-                                        lastCycleErr = res.message
-                                    }
-                                }
-                            }
-                            if (cycleReplied > 0 || lastCycleErr.isNotBlank()) {
-                                _uiState.update {
-                                    val total = it.rubikaBridgeForwardedCount + cycleReplied
-                                    val status = if (lastCycleErr.isNotBlank() && cycleReplied == 0) {
-                                        "⚠️ پل زنده خودکار: $lastCycleErr"
-                                    } else {
-                                        "🟢 پل زنده خودکار (${rubikaBots.size} ربات) — پاسخ‌های ارسالی: $total"
-                                    }
-                                    it.copy(
-                                        rubikaBridgeForwardedCount = total,
-                                        rubikaBridgeStatus = status
-                                    )
-                                }
-                                if (cycleReplied > 0) {
-                                    RubikaBridgeService.startOrUpdate(
-                                        getApplication(),
-                                        "فعال (${rubikaBots.size} ربات) • پاسخ‌های ارسالی: ${_uiState.value.rubikaBridgeForwardedCount}"
-                                    )
-                                }
-                            }
-                            delay(if (cycleReceived > 0) 600L else 1200L)
-                        }
-                    }
                 }
         }
     }
@@ -457,20 +410,20 @@ class MargoViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { it.copy(isTestingConsole = true) }
             // Ensure Rubika is not locking updates behind an unreachable webhook
             repository.switchRubikaToPollingMode(bot)
-            val currentOffset = _uiState.value.rubikaBridgeOffsets[bot.id]
+            val currentOffset = RubikaBridgeCoordinator.state.value.rubikaBridgeOffsets[bot.id]
+                ?: _uiState.value.rubikaBridgeOffsets[bot.id]
             when (val res = repository.pollRubikaAndForwardToWorker(bot, currentOffset)) {
                 is ApiResult.Success -> {
                     val r = res.data
+                    if (r.nextOffsetId.isNotBlank()) {
+                        RubikaBridgeCoordinator.updateOffset(bot.id, r.nextOffsetId)
+                    }
+                    val errPart = if (r.lastError.isNotBlank()) "\n⚠️ خطای ارسال پاسخ: ${r.lastError}" else ""
+                    val statusLine = "✅ دریافت: ${r.receivedCount} پیام | پاسخ ارسال‌شده: ${r.repliedCount}$errPart"
+                    RubikaBridgeCoordinator.recordPollStats(r.repliedCount, statusLine)
                     _uiState.update {
-                        val nextOffsets = if (r.nextOffsetId.isNotBlank()) {
-                            it.rubikaBridgeOffsets + (bot.id to r.nextOffsetId)
-                        } else it.rubikaBridgeOffsets
-                        val errPart = if (r.lastError.isNotBlank()) "\n⚠️ خطای ارسال پاسخ: ${r.lastError}" else ""
                         it.copy(
                             isTestingConsole = false,
-                            rubikaBridgeOffsets = nextOffsets,
-                            rubikaBridgeForwardedCount = it.rubikaBridgeForwardedCount + r.repliedCount,
-                            rubikaBridgeStatus = "✅ دریافت: ${r.receivedCount} پیام | پاسخ ارسال‌شده: ${r.repliedCount}$errPart",
                             testConsoleOutput = "✅ دریافت getUpdates از روبیکا انجام شد:\nپیام‌های دریافتی: ${r.receivedCount}\nپاسخ‌های ارسالی: ${r.repliedCount}\nOffset: ${r.nextOffsetId.ifBlank { "-" }}$errPart"
                         )
                     }
@@ -487,90 +440,28 @@ class MargoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleRubikaBridge(bot: DeployedBotEntity) {
-        if (credentials.value.autoRubikaBridge) {
-            if (_uiState.value.isAutoBridgeRunning) {
-                setAutoRubikaBridge(false)
-                return
-            }
+        if (credentials.value.autoRubikaBridge && _uiState.value.isAutoBridgeRunning) {
+            setAutoRubikaBridge(false)
+            return
         }
-        if (_uiState.value.isRubikaBridgeActive && _uiState.value.rubikaBridgeBotId == bot.id) {
+        val live = RubikaBridgeCoordinator.state.value
+        if (live.isRubikaBridgeActive && live.manualBotId == bot.id) {
             stopRubikaBridge()
             return
         }
-        rubikaBridgeJob?.cancel()
-        _uiState.update {
-            it.copy(
-                isRubikaBridgeActive = true,
-                rubikaBridgeBotId = bot.id,
-                rubikaBridgeBotName = bot.displayName,
-                rubikaBridgeStatus = "🔄 در حال فعال‌سازی دریافت سریع پیام‌ها (getUpdates)..."
-            )
-        }
-        RubikaBridgeService.startOrUpdate(getApplication(), "پل زنده فعال برای ${bot.displayName}")
-        rubikaBridgeJob = viewModelScope.launch {
-            val clearRes = repository.switchRubikaToPollingMode(bot)
-            if (clearRes is ApiResult.Error) {
-                _uiState.update {
-                    it.copy(rubikaBridgeStatus = "⚠️ هشدار تنظیم وب‌هوک: ${clearRes.message}")
-                }
-            }
-            while (isActive) {
-                val offset = _uiState.value.rubikaBridgeOffsets[bot.id]
-                var gotUpdates = false
-                when (val res = repository.pollRubikaAndForwardToWorker(bot, offset)) {
-                    is ApiResult.Success -> {
-                        val r = res.data
-                        gotUpdates = r.receivedCount > 0
-                        _uiState.update {
-                            val total = it.rubikaBridgeForwardedCount + r.repliedCount
-                            val nextOffsets = if (r.nextOffsetId.isNotBlank()) {
-                                it.rubikaBridgeOffsets + (bot.id to r.nextOffsetId)
-                            } else it.rubikaBridgeOffsets
-                            val msg = when {
-                                r.lastError.isNotBlank() -> "⚠️ خطا در ارسال پاسخ: ${r.lastError}"
-                                r.repliedCount > 0 -> "✅ ${r.repliedCount} پاسخ سریع به روبیکا ارسال شد (مجموع: $total)"
-                                r.receivedCount > 0 -> "📥 ${r.receivedCount} رویداد دریافت شد"
-                                else -> "🟢 پل زنده فعال برای ${bot.displayName} — پاسخ آنی (پاسخ‌های ارسالی: $total)"
-                            }
-                            it.copy(
-                                rubikaBridgeOffsets = nextOffsets,
-                                rubikaBridgeForwardedCount = total,
-                                rubikaBridgeStatus = msg
-                            )
-                        }
-                    }
-                    is ApiResult.Error -> {
-                        _uiState.update {
-                            it.copy(rubikaBridgeStatus = "⚠️ خطا در پل زنده: ${res.message}")
-                        }
-                    }
-                }
-                delay(if (gotUpdates) 600L else 1100L)
-            }
-        }
+        RubikaBridgeCoordinator.setManualBot(bot.id, bot.displayName)
+        RubikaBridgeService.startSingleBot(
+            getApplication(),
+            bot.id,
+            "پل زنده فعال برای ${bot.displayName}"
+        )
     }
 
     fun stopRubikaBridge() {
-        rubikaBridgeJob?.cancel()
-        rubikaBridgeJob = null
-        autoBridgeJob?.cancel()
-        autoBridgeJob = null
-        if (_uiState.value.isAutoBridgeRunning) {
+        if (_uiState.value.isAutoBridgeRunning || credentials.value.autoRubikaBridge) {
             viewModelScope.launch { repository.setAutoRubikaBridge(false) }
         }
         RubikaBridgeService.stop(getApplication())
-        _uiState.update {
-            it.copy(
-                isRubikaBridgeActive = false,
-                isAutoBridgeRunning = false,
-                activeAutoBridgeBotsCount = 0,
-                rubikaBridgeBotId = null,
-                rubikaBridgeBotName = null,
-                rubikaBridgeStatus = if (it.rubikaBridgeForwardedCount > 0) {
-                    "پل زنده متوقف شد (مجموع پاسخ‌های ارسال‌شده: ${it.rubikaBridgeForwardedCount})"
-                } else null
-            )
-        }
     }
 
     fun simulateRubikaWebhook(workerUrl: String, sampleText: String) {
@@ -671,9 +562,7 @@ class MargoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
-        rubikaBridgeJob?.cancel()
-        autoBridgeJob?.cancel()
-        RubikaBridgeService.stop(getApplication())
+        // Keep RubikaBridgeService alive in background after exiting the app
         super.onCleared()
     }
 

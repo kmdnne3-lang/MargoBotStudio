@@ -31,6 +31,7 @@ import kotlinx.coroutines.flow.first
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 data class DeployBotRequest(
     val existingId: String? = null,
@@ -69,6 +70,7 @@ class BotRepository(
 ) {
     val credentialsFlow: Flow<CloudflareCredentials> = credentialsStore.credentialsFlow
     val deployedBotsFlow: Flow<List<DeployedBotEntity>> = botDao.observeAll()
+    private val outboxDrainCounters = ConcurrentHashMap<String, Int>()
 
     suspend fun verifyAndConnectCloudflare(
         apiToken: String,
@@ -366,9 +368,9 @@ class BotRepository(
         }
 
         if (needsRubika) {
-            when (val cronRes = cloudflareApi.setWorkerCronSchedules(creds.apiToken, creds.accountId, workerName, listOf("* * * * *"))) {
+            when (val cronRes = cloudflareApi.setWorkerCronSchedules(creds.apiToken, creds.accountId, workerName, listOf("*/15 * * * *"))) {
                 is ApiResult.Success -> {
-                    steps += DeploymentStepResult("کرون‌پولینگ خودکار روبیکا", true, "دریافت خودکار پیام‌های روبیکا هر ۱ دقیقه (getUpdates)")
+                    steps += DeploymentStepResult("کرون‌پولینگ خودکار روبیکا", true, "دریافت دوره‌ای روبیکا هر ۱۵ دقیقه (بهینه‌سازی مصرف KV)")
                 }
                 is ApiResult.Error -> {
                     steps += DeploymentStepResult("کرون‌پولینگ روبیکا (اختیاری)", true, "تنظیم کرون خودکار انجام نشد؛ از وب‌هوک یا پل زنده داخل اپ استفاده کنید")
@@ -395,6 +397,22 @@ class BotRepository(
                             true,
                             "سرور کلادفلر به botapi.rubika.ir متصل شد ✓"
                         )
+                    } else if (creds.autoRubikaBridge) {
+                        val cleared = rubikaApi.clearWebhookEndpoints(normalizedRubikaToken, workerUrl)
+                        if (cleared is ApiResult.Success) {
+                            allWebhooksOk = true
+                            steps += DeploymentStepResult(
+                                "فعال‌سازی خودکار پل زنده روبیکا",
+                                true,
+                                "سرور کلادفلر به روبیکا دسترسی مستقیم نداشت؛ تمام وب‌هوک‌ها (پیام و دکمه‌های اینلاین) برای پل زنده پاک‌سازی شد ✓"
+                            )
+                        } else {
+                            steps += DeploymentStepResult(
+                                "هشدار شبکه کلادفلر به روبیکا",
+                                false,
+                                "سرور کلادفلر نتوانست به روبیکا وصل شود ($detail). پل زنده اپلیکیشن پیام‌ها را پردازش می‌کند."
+                            )
+                        }
                     } else {
                         steps += DeploymentStepResult(
                             "هشدار شبکه کلادفلر به روبیکا",
@@ -404,10 +422,17 @@ class BotRepository(
                     }
                 }
                 is ApiResult.Error -> {
+                    if (creds.autoRubikaBridge) {
+                        rubikaApi.clearWebhookEndpoints(normalizedRubikaToken, workerUrl)
+                    }
                     steps += DeploymentStepResult(
                         "بررسی دسترسی کلادفلر به روبیکا",
-                        false,
-                        "تست ارتباط لبه کلادفلر ناموفق بود؛ در صورت عدم پاسخ ربات در روبیکا، از «پل زنده روبیکا» استفاده کنید."
+                        creds.autoRubikaBridge,
+                        if (creds.autoRubikaBridge) {
+                            "پل زنده خودکار برای دریافت پیام‌ها و دکمه‌های روبیکا فعال شد ✓"
+                        } else {
+                            "تست ارتباط لبه کلادفلر ناموفق بود؛ در صورت عدم پاسخ ربات در روبیکا، از «پل زنده روبیکا» استفاده کنید."
+                        }
                     )
                 }
             }
@@ -486,6 +511,7 @@ class BotRepository(
     }
 
     suspend fun repairBotWebhooks(bot: DeployedBotEntity): ApiResult<String> {
+        val creds = credentialsFlow.first()
         val msgs = mutableListOf<String>()
         var hasError = false
         if (bot.telegramToken.isNotBlank()) {
@@ -498,11 +524,23 @@ class BotRepository(
             }
         }
         if (bot.rubikaToken.isNotBlank()) {
-            when (val rb = rubikaApi.registerAllEndpoints(bot.rubikaToken, bot.workerUrl)) {
-                is ApiResult.Success -> msgs += "روبیکا: ${rb.data.detailMessage}"
-                is ApiResult.Error -> {
-                    hasError = true
-                    msgs += "خطای روبیکا: ${rb.message}"
+            val edgeProbe = cloudflareApi.testWorkerRubikaEdge(bot.workerUrl)
+            val edgeReachable = edgeProbe is ApiResult.Success && edgeProbe.data.optBoolean("rubikaReachable", false)
+            if (!edgeReachable && creds.autoRubikaBridge) {
+                when (val clr = rubikaApi.clearWebhookEndpoints(bot.rubikaToken, bot.workerUrl)) {
+                    is ApiResult.Success -> msgs += "روبیکا (حالت پل زنده خودکار): ${clr.data}"
+                    is ApiResult.Error -> {
+                        hasError = true
+                        msgs += "خطای تنظیم پل زنده روبیکا: ${clr.message}"
+                    }
+                }
+            } else {
+                when (val rb = rubikaApi.registerAllEndpoints(bot.rubikaToken, bot.workerUrl)) {
+                    is ApiResult.Success -> msgs += "روبیکا: ${rb.data.detailMessage}"
+                    is ApiResult.Error -> {
+                        hasError = true
+                        msgs += "خطای روبیکا: ${rb.message}"
+                    }
                 }
             }
         }
@@ -673,6 +711,51 @@ class BotRepository(
         return res
     }
 
+    private suspend fun executeRubikaPendingActions(
+        botToken: String,
+        pending: JSONArray?
+    ): Pair<Int, String> {
+        if (pending == null || pending.length() == 0) return 0 to ""
+        var replied = 0
+        var lastErr = ""
+        for (i in 0 until pending.length()) {
+            val action = pending.optJSONObject(i) ?: continue
+            val method = action.optString("method")
+            val payload = action.optJSONObject("payload") ?: JSONObject()
+            if (method.isBlank()) continue
+            var execRes = rubikaApi.executeRawMethod(botToken, method, payload)
+            // First fallback: strip chat_keypad while preserving inline_keypad so message buttons remain intact
+            if (execRes is ApiResult.Error && method == "sendMessage" && payload.has("chat_keypad")) {
+                val inlineOnlyPayload = JSONObject(payload.toString()).apply {
+                    remove("chat_keypad")
+                    remove("chat_keypad_type")
+                }
+                execRes = rubikaApi.executeRawMethod(botToken, method, inlineOnlyPayload)
+            }
+            // Second fallback: try chat_keypad only without inline_keypad
+            if (execRes is ApiResult.Error && method == "sendMessage" && payload.has("inline_keypad") && payload.has("chat_keypad")) {
+                val chatOnlyPayload = JSONObject(payload.toString()).apply {
+                    remove("inline_keypad")
+                }
+                execRes = rubikaApi.executeRawMethod(botToken, method, chatOnlyPayload)
+            }
+            // Final fallback: plain text message
+            if (execRes is ApiResult.Error && method == "sendMessage" && (payload.has("inline_keypad") || payload.has("chat_keypad"))) {
+                val plainPayload = JSONObject(payload.toString()).apply {
+                    remove("inline_keypad")
+                    remove("chat_keypad")
+                    remove("chat_keypad_type")
+                }
+                execRes = rubikaApi.executeRawMethod(botToken, method, plainPayload)
+            }
+            when (execRes) {
+                is ApiResult.Success -> replied++
+                is ApiResult.Error -> lastErr = execRes.message
+            }
+        }
+        return replied to lastErr
+    }
+
     suspend fun pollRubikaAndForwardToWorker(
         bot: DeployedBotEntity,
         offsetId: String?
@@ -685,44 +768,38 @@ class BotRepository(
             is ApiResult.Success -> {
                 var replied = 0
                 var lastErr = ""
-                for (rawUpd in res.data.updatesJson) {
-                    val fwd = cloudflareApi.sendBridgeUpdateRaw(bot.workerUrl, rawUpd)
+                if (res.data.updatesJson.isNotEmpty()) {
+                    val fwd = cloudflareApi.sendBridgeUpdatesBatch(bot.workerUrl, res.data.updatesJson)
                     if (fwd is ApiResult.Success) {
                         val fwdJson = runCatching { JSONObject(fwd.data) }.getOrNull()
                         val handled = fwdJson?.optBoolean("handled", false) == true
                         val pending = fwdJson?.optJSONArray("pendingActions")
                         if (pending != null && pending.length() > 0) {
-                            for (i in 0 until pending.length()) {
-                                val action = pending.optJSONObject(i) ?: continue
-                                val method = action.optString("method")
-                                val payload = action.optJSONObject("payload") ?: JSONObject()
-                                if (method.isNotBlank()) {
-                                    var execRes = rubikaApi.executeRawMethod(bot.rubikaToken, method, payload)
-                                    if (execRes is ApiResult.Error && method == "sendMessage" && payload.has("inline_keypad")) {
-                                        val chatOnlyPayload = JSONObject(payload.toString()).apply {
-                                            remove("inline_keypad")
-                                        }
-                                        execRes = rubikaApi.executeRawMethod(bot.rubikaToken, method, chatOnlyPayload)
-                                    }
-                                    if (execRes is ApiResult.Error && method == "sendMessage" && payload.has("chat_keypad")) {
-                                        val plainPayload = JSONObject(payload.toString()).apply {
-                                            remove("inline_keypad")
-                                            remove("chat_keypad")
-                                            remove("chat_keypad_type")
-                                        }
-                                        execRes = rubikaApi.executeRawMethod(bot.rubikaToken, method, plainPayload)
-                                    }
-                                    when (execRes) {
-                                        is ApiResult.Success -> replied++
-                                        is ApiResult.Error -> lastErr = execRes.message
-                                    }
-                                }
-                            }
+                            val (rCount, errMsg) = executeRubikaPendingActions(bot.rubikaToken, pending)
+                            replied += rCount
+                            if (errMsg.isNotBlank()) lastErr = errMsg
                         } else if (handled) {
-                            replied++
+                            replied += res.data.updatesJson.size
+                        } else {
+                            val errFromWorker = fwdJson?.optString("error").orEmpty()
+                            if (errFromWorker.isNotBlank()) lastErr = errFromWorker
                         }
                     } else if (fwd is ApiResult.Error) {
                         lastErr = fwd.message
+                    }
+                }
+                val cycle = (outboxDrainCounters[bot.id] ?: 0) + 1
+                outboxDrainCounters[bot.id] = cycle
+                if (res.data.updatesJson.isEmpty() && cycle % 3 == 0 && bot.workerUrl.isNotBlank()) {
+                    val outboxRes = cloudflareApi.fetchBridgeOutbox(bot.workerUrl)
+                    if (outboxRes is ApiResult.Success) {
+                        val outJson = runCatching { JSONObject(outboxRes.data) }.getOrNull()
+                        val queued = outJson?.optJSONArray("pendingActions")
+                        if (queued != null && queued.length() > 0) {
+                            val (rCount, errMsg) = executeRubikaPendingActions(bot.rubikaToken, queued)
+                            replied += rCount
+                            if (errMsg.isNotBlank()) lastErr = errMsg
+                        }
                     }
                 }
                 ApiResult.Success(
@@ -735,6 +812,85 @@ class BotRepository(
                 )
             }
         }
+    }
+
+    suspend fun autoUpgradeOutdatedBotsIfNeeded(): Int {
+        val creds = credentialsFlow.first()
+        if (!creds.isVerified || creds.apiToken.isBlank() || creds.accountId.isBlank()) return 0
+        val bots = deployedBotsFlow.first()
+        val outdated = bots.filter {
+            it.isActive &&
+                it.templateId != "custom_worker" &&
+                it.workerName.isNotBlank() &&
+                !it.workerScript.contains("MARGO_RT_VER=5")
+        }.take(10)
+        if (outdated.isEmpty()) return 0
+
+        var upgraded = 0
+        for (bot in outdated) {
+            val freshScript = BotTemplateCatalog.generateWorkerScript(bot.templateId, bot.displayName)
+            val extraMap = mutableMapOf<String, String>()
+            runCatching {
+                val obj = JSONObject(bot.extraConfigJson)
+                obj.keys().forEach { k -> extraMap[k] = obj.optString(k) }
+            }
+            val plainVars = mapOf(
+                "BOT_PLATFORM" to bot.platform.name,
+                "BOT_TEMPLATE" to bot.templateId,
+                "ADMIN_CHAT_ID" to bot.adminChatId.trim(),
+                "EXTRA_CONFIG" to JSONObject().apply { extraMap.forEach { (k, v) -> put(k, v) } }.toString()
+            )
+            val secretVars = buildMap {
+                if (bot.telegramToken.isNotBlank()) put("TG_TOKEN", telegramApi.normalizeToken(bot.telegramToken))
+                if (bot.rubikaToken.isNotBlank()) put("RUBIKA_TOKEN", rubikaApi.normalizeToken(bot.rubikaToken))
+                if (bot.aiApiKey.isNotBlank()) put("AI_API_KEY", bot.aiApiKey.trim())
+            }
+            val template = BotTemplateCatalog.findById(bot.templateId)
+            val aiPref = extraMap["AI_PROVIDER"]?.lowercase() ?: "auto"
+            val useCfAiBinding = template.usesAiBinding && (aiPref == "cf" || aiPref == "auto" || aiPref.isBlank())
+            val kvId = bot.kvNamespaceId.takeIf { it.isNotBlank() }
+
+            var uploadRes = cloudflareApi.uploadModuleWorker(
+                apiToken = creds.apiToken,
+                accountId = creds.accountId,
+                scriptName = bot.workerName,
+                workerJsCode = freshScript,
+                kvNamespaceId = kvId,
+                plainVars = plainVars,
+                secretVars = secretVars,
+                includeAiBinding = useCfAiBinding
+            )
+            if (uploadRes is ApiResult.Error && useCfAiBinding) {
+                uploadRes = cloudflareApi.uploadModuleWorker(
+                    apiToken = creds.apiToken,
+                    accountId = creds.accountId,
+                    scriptName = bot.workerName,
+                    workerJsCode = freshScript,
+                    kvNamespaceId = kvId,
+                    plainVars = plainVars,
+                    secretVars = secretVars,
+                    includeAiBinding = false
+                )
+            }
+            if (uploadRes is ApiResult.Success) {
+                if (bot.rubikaToken.isNotBlank()) {
+                    cloudflareApi.setWorkerCronSchedules(
+                        creds.apiToken,
+                        creds.accountId,
+                        bot.workerName,
+                        listOf("*/15 * * * *")
+                    )
+                }
+                botDao.upsert(
+                    bot.copy(
+                        workerScript = freshScript,
+                        lastDeployedAt = System.currentTimeMillis()
+                    )
+                )
+                upgraded++
+            }
+        }
+        return upgraded
     }
 
     private suspend fun waitForWorkerEdgeReady(workerUrl: String) {
