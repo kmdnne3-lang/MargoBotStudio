@@ -459,12 +459,21 @@ fun BotCodeEditorTab(
     isDeploying: Boolean,
     onScriptChange: (String) -> Unit,
     onPullFromCloudflare: () -> Unit,
-    onRedeploy: () -> Unit
+    onRedeploy: () -> Unit,
+    onResetToTemplate: (() -> Unit)? = null
 ) {
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        item {
+            Text(
+                text = "می‌توانید کد کامل Worker یا فقط تابع handleBotEvent(ctx) را ویرایش کنید؛ مارگو هنگام استقرار، هندلر کلادفلر (export default) را به صورت خودکار تضمین می‌کند.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -478,19 +487,32 @@ fun BotCodeEditorTab(
                     Spacer(modifier = Modifier.size(6.dp))
                     Text("دریافت از کلادفلر")
                 }
-                Button(
-                    onClick = onRedeploy,
-                    enabled = !isDeploying && scriptText.isNotBlank(),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    if (isDeploying) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                    } else {
-                        Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                if (onResetToTemplate != null) {
+                    OutlinedButton(
+                        onClick = onResetToTemplate,
+                        modifier = Modifier.weight(0.9f)
+                    ) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.size(6.dp))
+                        Text("بازنشانی الگو")
                     }
-                    Spacer(modifier = Modifier.size(6.dp))
-                    Text("استقرار مجدد")
                 }
+            }
+        }
+
+        item {
+            Button(
+                onClick = onRedeploy,
+                enabled = !isDeploying && scriptText.isNotBlank(),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                if (isDeploying) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                } else {
+                    Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                }
+                Spacer(modifier = Modifier.size(6.dp))
+                Text("استقرار مجدد روی کلادفلر")
             }
         }
 

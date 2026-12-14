@@ -256,8 +256,13 @@ class BotRepository(
         }
 
         val template = BotTemplateCatalog.findById(request.templateId)
-        val workerScript = request.customWorkerScript?.takeIf { it.isNotBlank() }
+        val rawScriptOrDefault = request.customWorkerScript?.takeIf { it.isNotBlank() }
             ?: BotTemplateCatalog.generateWorkerScript(request.templateId, request.displayName)
+        val workerScript = BotTemplateCatalog.ensureValidWorkerModuleScript(
+            rawScript = rawScriptOrDefault,
+            botName = request.displayName.ifBlank { template.titleFa },
+            templateId = request.templateId
+        )
 
         val extraJson = JSONObject().apply {
             request.extraConfig.forEach { (k, v) -> put(k, v) }

@@ -242,8 +242,8 @@ class MargoApiAndTemplateTest {
     }
 
     @Test
-    fun `all 14 bot templates generate valid unified Telegram and Rubika Worker code and pass runtime simulation`() {
-        assertEquals(14, BotTemplateCatalog.allTemplates.size)
+    fun `all 15 bot templates generate valid unified Telegram and Rubika Worker code and pass runtime simulation`() {
+        assertEquals(15, BotTemplateCatalog.allTemplates.size)
         val nodeBin = listOf("/usr/local/bin/node", "/usr/bin/node").firstOrNull { java.io.File(it).exists() }
         BotTemplateCatalog.allTemplates.forEach { tpl ->
             val js = BotTemplateCatalog.generateWorkerScript(tpl.id, tpl.titleFa)
@@ -615,10 +615,10 @@ class MargoApiAndTemplateTest {
                 assert.equal(outboxDrain2.pendingActions.length, 0);
                 globalThis.fetch = prevFetch;
 
-                // 14. Batch updates + runtimeVersion=5 + ALL 14 templates verified under KV quota exhaustion
+                // 14. Batch updates + runtimeVersion=5 + ALL 15 templates verified under KV quota exhaustion
                 const allTemplatesB64 = $b64MapJson;
                 const templateIds = Object.keys(allTemplatesB64);
-                assert.equal(templateIds.length, 14);
+                assert.equal(templateIds.length, 15);
                 for (const tplId of templateIds) {
                   const tplWorker = await loadWorker(allTemplatesB64[tplId]);
                   const qEnv = makeQuotaExceededEnv(
@@ -706,6 +706,42 @@ class MargoApiAndTemplateTest {
                 }), cusEnv, {})).json();
                 assert.ok(cusPing.pendingActions[0].payload.text.includes('پونگ'));
 
+                // 17. World War strategy game full flow (pick country, collect, shop, PvP attack, alliance, top, AI advice)
+                const wwWorker = await loadWorker(allTemplatesB64['world_war']);
+                const wwEnv = makeEnv({ WORLD_NAME: 'نبرد جهانی تست', START_COINS: '6000', ATTACK_COOLDOWN_SEC: '15' });
+                // Player 1 registers Iran
+                const wwStart1 = await (await wwWorker.fetch(new Request('https://w.example.workers.dev/receiveUpdate?bridge=1', {
+                  method: 'POST',
+                  body: JSON.stringify({ type: 'NewMessage', chat_id: 'b0WW1', new_message: { message_id: 5001, text: '/start', sender_id: 'u0WW1' } })
+                }), wwEnv, {})).json();
+                assert.ok(wwStart1.pendingActions[0].payload.text.includes('نبرد جهانی تست'));
+                const wwPick1 = await (await wwWorker.fetch(new Request('https://w.example.workers.dev/receiveUpdate?bridge=1', {
+                  method: 'POST',
+                  body: JSON.stringify({ inline_message: { chat_id: 'b0WW1', sender_id: 'u0WW1', aux_data: { button_id: 'ww_pick_iran' }, message_id: '5002' } })
+                }), wwEnv, {})).json();
+                assert.ok(wwPick1.pendingActions[0].payload.text.includes('ایران'));
+                // Player 1 buys missile and fights AI base
+                const wwBuy = await (await wwWorker.fetch(new Request('https://w.example.workers.dev/receiveUpdate?bridge=1', {
+                  method: 'POST',
+                  body: JSON.stringify({ inline_message: { chat_id: 'b0WW1', sender_id: 'u0WW1', aux_data: { button_id: 'ww_buy_missiles' }, message_id: '5003' } })
+                }), wwEnv, {})).json();
+                assert.ok(wwBuy.pendingActions[0].payload.text.includes('موشک بالستیک'));
+                const wwAiAtk = await (await wwWorker.fetch(new Request('https://w.example.workers.dev/receiveUpdate?bridge=1', {
+                  method: 'POST',
+                  body: JSON.stringify({ inline_message: { chat_id: 'b0WW1', sender_id: 'u0WW1', aux_data: { button_id: 'ww_atk_ai' }, message_id: '5004' } })
+                }), wwEnv, {})).json();
+                assert.ok(wwAiAtk.pendingActions[0].payload.text.includes('جبهه') || wwAiAtk.pendingActions[0].payload.text.includes('پایگاه'));
+                // Player 2 registers Germany and Player 1 checks war targets & leaderboard
+                await wwWorker.fetch(new Request('https://w.example.workers.dev/receiveUpdate?bridge=1', {
+                  method: 'POST',
+                  body: JSON.stringify({ inline_message: { chat_id: 'b0WW2', sender_id: 'u0WW2', aux_data: { button_id: 'ww_pick_germany' }, message_id: '5005' } })
+                }), wwEnv, {});
+                const wwTop = await (await wwWorker.fetch(new Request('https://w.example.workers.dev/receiveUpdate?bridge=1', {
+                  method: 'POST',
+                  body: JSON.stringify({ inline_message: { chat_id: 'b0WW1', sender_id: 'u0WW1', aux_data: { button_id: 'ww_top' }, message_id: '5006' } })
+                }), wwEnv, {})).json();
+                assert.ok(wwTop.pendingActions[0].payload.text.includes('ایران') && wwTop.pendingActions[0].payload.text.includes('آلمان'));
+
                 console.log('WORKER_RUNTIME_OK');
             """.trimIndent()
 
@@ -717,6 +753,38 @@ class MargoApiAndTemplateTest {
             val exit = proc.waitFor()
             assertEquals("Worker runtime simulation failed:\n$output", 0, exit)
             assertTrue("Expected WORKER_RUNTIME_OK in output:\n$output", output.contains("WORKER_RUNTIME_OK"))
+        }
+    }
+
+    @Test
+    fun `ensureValidWorkerModuleScript prevents missing handler error 10068 for snippets and handler-only scripts`() {
+        val nodeBin = listOf("/usr/local/bin/node", "/usr/bin/node").firstOrNull { java.io.File(it).exists() }
+
+        val handlerOnly = BotTemplateCatalog.generateEditableHandler("custom_worker")
+        assertTrue(!handlerOnly.contains("export default"))
+        val wrappedHandler = BotTemplateCatalog.ensureValidWorkerModuleScript(handlerOnly, "CustomBot", "custom_worker")
+        assertTrue(wrappedHandler.contains("export default"))
+        assertTrue(wrappedHandler.contains("async function handleBotEvent"))
+
+        val snippetOnly = """await ctx.reply("سلام از قطعه کد!");"""
+        val wrappedSnippet = BotTemplateCatalog.ensureValidWorkerModuleScript(snippetOnly, "SnippetBot", "custom_worker")
+        assertTrue(wrappedSnippet.contains("export default"))
+        assertTrue(wrappedSnippet.contains("async function handleBotEvent(ctx, env)"))
+
+        val plainTextPrompt = "سلام! هر پیامی بفرستی همین متن رو جواب می‌دم."
+        val wrappedPrompt = BotTemplateCatalog.ensureValidWorkerModuleScript(plainTextPrompt, "PromptBot", "custom_worker")
+        assertTrue(wrappedPrompt.contains("export default"))
+        assertTrue(wrappedPrompt.contains("await ctx.reply"))
+
+        if (nodeBin != null) {
+            listOf(wrappedHandler, wrappedSnippet, wrappedPrompt).forEachIndexed { idx, js ->
+                val proc = ProcessBuilder(nodeBin, "--input-type=module", "--check")
+                    .redirectErrorStream(true)
+                    .start()
+                proc.outputStream.bufferedWriter().use { it.write(js) }
+                val out = proc.inputStream.bufferedReader().readText()
+                assertEquals("Wrapped script #$idx failed node --check: $out", 0, proc.waitFor())
+            }
         }
     }
 

@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.MarkEmailRead
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayCircle
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.RocketLaunch
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.ShoppingBag
@@ -98,6 +99,7 @@ fun templateIconFor(templateId: String): ImageVector = when (templateId) {
     "channel_broadcaster" -> Icons.Rounded.Groups
     "entertainment_quiz" -> Icons.Rounded.SportsEsports
     "force_join_referral" -> Icons.Rounded.RocketLaunch
+    "world_war" -> Icons.Rounded.Public
     "custom_worker" -> Icons.Rounded.Code
     else -> Icons.Rounded.SmartToy
 }

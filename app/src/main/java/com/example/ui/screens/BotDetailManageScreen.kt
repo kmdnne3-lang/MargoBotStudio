@@ -322,7 +322,10 @@ fun BotDetailManageScreen(
                         onPullFromCloudflare = {
                             onFetchRemoteScript(bot) { remote -> scriptEditorText = remote }
                         },
-                        onRedeploy = { onRedeployScript(bot, scriptEditorText) }
+                        onRedeploy = { onRedeployScript(bot, scriptEditorText) },
+                        onResetToTemplate = {
+                            scriptEditorText = BotTemplateCatalog.generateWorkerScript(bot.templateId, bot.displayName)
+                        }
                     )
                 }
             }

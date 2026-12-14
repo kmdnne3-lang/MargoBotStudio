@@ -22,6 +22,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RocketLaunch
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
@@ -101,7 +102,7 @@ fun BotDeployScreen(
 
     var showCodeEditor by remember { mutableStateOf(template.id == "custom_worker") }
     var customScript by remember(templateId) {
-        mutableStateOf(BotTemplateCatalog.generateWorkerScript(template.id, template.titleFa))
+        mutableStateOf(BotTemplateCatalog.generateEditableHandler(template.id))
     }
 
     val needsTg = selectedPlatform == BotPlatform.TELEGRAM || selectedPlatform == BotPlatform.DUAL
@@ -402,17 +403,45 @@ fun BotDeployScreen(
                                 }
                             }
                             AnimatedVisibility(visible = showCodeEditor) {
-                                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                                    OutlinedTextField(
-                                        value = customScript,
-                                        onValueChange = { customScript = it },
-                                        textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFamily),
-                                        minLines = 10,
-                                        maxLines = 22,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(top = 8.dp)
-                                    )
+                                Column(
+                                    modifier = Modifier.padding(top = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "هسته ارتباطی تلگرام، روبیکا و KV مارگو هنگام آپلود به صورت خودکار به کد شما متصل می‌شود.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        OutlinedButton(
+                                            onClick = {
+                                                customScript = BotTemplateCatalog.generateEditableHandler(template.id)
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                            modifier = Modifier.testTag("reset_custom_script_btn")
+                                        ) {
+                                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.size(4.dp))
+                                            Text("بازنشانی کد", style = MaterialTheme.typography.labelSmall)
+                                        }
+                                    }
+                                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                        OutlinedTextField(
+                                            value = customScript,
+                                            onValueChange = { customScript = it },
+                                            textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFamily),
+                                            minLines = 10,
+                                            maxLines = 22,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("custom_script_editor")
+                                        )
+                                    }
                                 }
                             }
                         }

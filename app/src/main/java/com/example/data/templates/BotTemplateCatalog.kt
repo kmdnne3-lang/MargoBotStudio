@@ -4,6 +4,7 @@ import com.example.domain.model.BotCategory
 import com.example.domain.model.BotConfigField
 import com.example.domain.model.BotPlatform
 import com.example.domain.model.BotTemplate
+import org.json.JSONObject
 
 object BotTemplateCatalog {
 
@@ -173,6 +174,29 @@ object BotTemplateCatalog {
             )
         ),
         BotTemplate(
+            id = "world_war",
+            titleFa = "ربات استراتژیک جنگ جهانی",
+            subtitleFa = "فرماندهی کشورها، ساخت ارتش، حمله آنلاین، اتحاد و مشاور هوش مصنوعی",
+            descriptionFa = "بازی استراتژیک چندنفره جنگ جهانی روی تلگرام و روبیکا؛ انتخاب کشور، استخراج نفت و فولاد، ساخت تانک، جنگنده و موشک بالستیک، نبرد با بازیکنان و دشمن، ائتلاف و جدول قدرت جهانی.",
+            category = BotCategory.SOCIAL,
+            supportedPlatforms = listOf(BotPlatform.TELEGRAM, BotPlatform.RUBIKA, BotPlatform.DUAL),
+            features = listOf("انتخاب کشور و ساخت ارتش کامل", "نبرد PvP واقعی + جبهه دشمن", "ائتلاف نظامی، سپر دفاعی و پاداش روزانه", "پرامت کامل فرماندهی + رتبه‌بندی جهانی"),
+            configFields = listOf(
+                BotConfigField("WORLD_NAME", "نام دنیای بازی / فصل نبرد", "نبرد جهانی مارگو — فصل ۱", defaultValue = "نبرد جهانی مارگو — فصل ۱"),
+                BotConfigField("START_COINS", "سکه اولیه هر کشور جدید", "5000", defaultValue = "5000"),
+                BotConfigField("ATTACK_COOLDOWN_SEC", "فاصله زمانی بین حملات (ثانیه)", "90", defaultValue = "90"),
+                BotConfigField(
+                    "WORLD_LORE_PROMPT",
+                    "پرامت کامل سناریو و شخصیت فرماندهی جنگ جهانی",
+                    "پرامت کامل فرمانده کل قوا...",
+                    defaultValue = "تو «فرمانده کل و تحلیل‌گر ارشد جنگ جهانی» در یک بازی استراتژیک ژئوپلیتیک و نظامی فارسی‌زبان هستی. لحن تو حماسی، دقیق، تاکتیکی و حرفه‌ای است. قوانین دنیا: هر کشور با خزانه سکه، نفت و فولاد شروع می‌کند و باید بین ارتقای اقتصاد، ساخت پیاده‌نظام، تانک سنگین، جنگنده بمب‌افکن، پدافند هوایی و موشک بالستیک تعادل برقرار کند. پدافند هوایی در برابر حملات هوایی و موشکی بسیار موثر است و سپر دفاعی از غارت جلوگیری می‌کند. هنگام تحلیل وضعیت بازیکن، نقاط ضعف دفاعی/تهاجمی را بسنج و پیشنهاد تاکتیکی کوتاه (حداکثر ۴ خط، شفاف و عملی) برای پیروزی در جنگ جهانی ارائه بده.",
+                    isMultiline = true
+                )
+            ),
+            usesAiBinding = true,
+            isPopular = true
+        ),
+        BotTemplate(
             id = "custom_worker",
             titleFa = "ربات اختصاصی کد جاوااسکریپت",
             subtitleFa = "ویرایشگر کامل کد Cloudflare Worker",
@@ -190,12 +214,8 @@ object BotTemplateCatalog {
         return allTemplates.firstOrNull { it.id == id } ?: allTemplates.first()
     }
 
-    fun generateWorkerScript(
-        templateId: String,
-        botName: String
-    ): String {
-        val header = WorkerRuntimeHeader.buildHeader(botName, templateId)
-        val handlerBody = when (templateId) {
+    fun generateEditableHandler(templateId: String): String {
+        return when (templateId) {
             "ai_assistant" -> aiAssistantHandler()
             "anon_chat" -> anonChatHandler()
             "group_guard" -> groupGuardHandler()
@@ -209,9 +229,59 @@ object BotTemplateCatalog {
             "channel_broadcaster" -> channelBroadcasterHandler()
             "entertainment_quiz" -> entertainmentQuizHandler()
             "force_join_referral" -> forceJoinReferralHandler()
+            "world_war" -> worldWarHandler()
             else -> customWorkerHandler()
         }
+    }
+
+    fun generateWorkerScript(
+        templateId: String,
+        botName: String
+    ): String {
+        val header = WorkerRuntimeHeader.buildHeader(botName, templateId)
+        val handlerBody = generateEditableHandler(templateId)
         return "$header\n\n$handlerBody"
+    }
+
+    /**
+     * Guarantees every script uploaded to Cloudflare Workers exports an ES Module
+     * fetch/scheduled handler (preventing Cloudflare API error [10068]).
+     */
+    fun ensureValidWorkerModuleScript(
+        rawScript: String,
+        botName: String,
+        templateId: String
+    ): String {
+        val trimmed = rawScript.trim()
+        if (trimmed.isEmpty()) {
+            return generateWorkerScript(templateId, botName)
+        }
+
+        val hasExportDefaultFetch = Regex("""export\s+default\b""").containsMatchIn(trimmed) &&
+            (Regex("""\bfetch\s*\(""").containsMatchIn(trimmed) || trimmed.contains("MARGO_RT_VER"))
+        val hasServiceWorkerListener = Regex("""addEventListener\s*\(\s*['"]fetch['"]""").containsMatchIn(trimmed)
+        if (hasExportDefaultFetch || hasServiceWorkerListener) {
+            return trimmed
+        }
+
+        val safeBotName = botName.ifBlank { findById(templateId).titleFa }
+        val header = WorkerRuntimeHeader.buildHeader(safeBotName, templateId)
+        val definesHandleBotEvent = Regex(
+            """(?:async\s+)?function\s+handleBotEvent\b|\b(?:const|let|var)\s+handleBotEvent\s*="""
+        ).containsMatchIn(trimmed)
+        if (definesHandleBotEvent) {
+            return "$header\n\n$trimmed"
+        }
+
+        val looksLikeJs = Regex(
+            """(\bctx\.|\bawait\s|\bif\s*\(|\bconst\s|\blet\s|\bvar\s|\bfunction\s|\breturn\b|\bfetch\s*\(|=>|[;{}])"""
+        ).containsMatchIn(trimmed)
+        val wrappedBody = if (looksLikeJs) {
+            trimmed.lines().joinToString("\n") { line -> "  $line" }
+        } else {
+            "  const replyText = ${JSONObject.quote(trimmed)};\n  await ctx.reply(replyText);"
+        }
+        return "$header\n\nasync function handleBotEvent(ctx, env) {\n$wrappedBody\n}"
     }
 
     private fun aiAssistantHandler(): String = """
@@ -1150,11 +1220,13 @@ async function fetchRates(cfg) {
     return r.ok ? await r.json().catch(() => null) : null;
   };
 
-  const [fxRes, cgRes, binBtc, binEth, binTon] = await Promise.all([
+  const [fxRes, cgRes, cbBtc, cbEth, cbTon, cbPaxg, binTon] = await Promise.all([
     fetchJson("https://open.er-api.com/v6/latest/USD").catch(() => null),
     fetchJson("https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum,the-open-network,tether,pax-gold&vs_currencies=usd").catch(() => null),
     fetchJson("https://api.coinbase.com/v2/prices/BTC-USD/spot").catch(() => null),
     fetchJson("https://api.coinbase.com/v2/prices/ETH-USD/spot").catch(() => null),
+    fetchJson("https://api.coinbase.com/v2/prices/TON-USD/spot").catch(() => null),
+    fetchJson("https://api.coinbase.com/v2/prices/PAXG-USD/spot").catch(() => null),
     fetchJson("https://api.binance.com/api/v3/ticker/price?symbol=TONUSDT").catch(() => null)
   ]);
 
@@ -1189,10 +1261,10 @@ async function fetchRates(cfg) {
   const aedPerUsd = rates.AED || 3.6725;
   const tryPerUsd = rates.TRY || 34.5;
 
-  const btc = cgRes?.bitcoin?.usd || Number(binBtc?.data?.amount || 0);
-  const eth = cgRes?.ethereum?.usd || Number(binEth?.data?.amount || 0);
-  const ton = cgRes?.["the-open-network"]?.usd || Number(binTon?.price || 0);
-  const goldOz = cgRes?.["pax-gold"]?.usd || 0;
+  const btc = cgRes?.bitcoin?.usd || Number(cbBtc?.data?.amount || 0);
+  const eth = cgRes?.ethereum?.usd || Number(cbEth?.data?.amount || 0);
+  const ton = cgRes?.["the-open-network"]?.usd || Number(cbTon?.data?.amount || 0) || Number(binTon?.price || 0);
+  const goldOz = cgRes?.["pax-gold"]?.usd || Number(cbPaxg?.data?.amount || 0);
 
   return { usdToman, eurPerUsd, gbpPerUsd, aedPerUsd, tryPerUsd, btc, eth, ton, goldOz, customNotice };
 }
@@ -1366,61 +1438,198 @@ async function handleBotEvent(ctx) {
 """.trimIndent()
 
     private fun tempMailHandler(): String = """
-async function createTempMailAccount() {
-  const providers = ["https://api.mail.tm", "https://api.mail.gw"];
-  let lastError = "سرویس ایمیل موقت موقتاً در دسترس نیست";
-  for (const base of providers) {
-    try {
-      const headers = {
-        "Accept": "application/json",
-        "Content-Type": "application/json",
-        "User-Agent": "Mozilla/5.0 (compatible; MargoBot/3.1)"
-      };
-      const withSig = (o) => {
-        if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
-          o.signal = AbortSignal.timeout(7000);
-        }
-        return o;
-      };
-      const domRes = await fetch(base + "/domains", withSig({ headers }));
-      if (!domRes.ok) {
-        lastError = base + " HTTP " + domRes.status;
-        continue;
-      }
-      const domData = await domRes.json().catch(() => null);
-      const list = domData?.["hydra:member"] || [];
-      const activeDom = list.find(d => d && d.isActive !== false && d.domain) || list[0];
-      const domain = activeDom?.domain;
-      if (!domain) continue;
-
-      const rand = Math.random().toString(36).substring(2, 10);
-      const address = "margo_" + rand + "@" + domain;
-      const password = "Mg!" + rand + "99";
-
-      const accRes = await fetch(base + "/accounts", withSig({
-        method: "POST",
-        headers,
-        body: JSON.stringify({ address, password })
-      }));
-      if (!accRes.ok) {
-        lastError = "ساخت حساب ناموفق (" + accRes.status + ")";
-        continue;
-      }
-
-      const tokRes = await fetch(base + "/token", withSig({
-        method: "POST",
-        headers,
-        body: JSON.stringify({ address, password })
-      }));
-      const tokData = await tokRes.json().catch(() => null);
-      if (tokData && tokData.token) {
-        return { address, token: tokData.token, baseUrl: base };
-      }
-    } catch (e) {
-      lastError = e?.message || String(e);
-    }
+function mailWithTimeout(opts = {}, ms = 4500) {
+  if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
+    return { ...opts, signal: AbortSignal.timeout(ms) };
   }
+  return opts;
+}
+
+function stripMailHtml(raw) {
+  const s = Array.isArray(raw) ? raw.join(" ") : String(raw || "");
+  return s.replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+async function tryMailTmStyle(base) {
+  const headers = {
+    "Accept": "application/json",
+    "Content-Type": "application/json",
+    "User-Agent": "Mozilla/5.0 (compatible; MargoBot/3.1)"
+  };
+  const domRes = await fetch(base + "/domains", mailWithTimeout({ headers }, 3500));
+  if (!domRes.ok) throw new Error(base + " HTTP " + domRes.status);
+  const domData = await domRes.json().catch(() => null);
+  const list = domData?.["hydra:member"] || [];
+  const activeDom = list.find(d => d && d.isActive !== false && d.domain) || list[0];
+  const domain = activeDom?.domain;
+  if (!domain) throw new Error(base + " بدون دامنه فعال");
+
+  const rand = Math.random().toString(36).substring(2, 10);
+  const address = "margo_" + rand + "@" + domain;
+  const password = "Mg!" + rand + "99";
+
+  const accRes = await fetch(base + "/accounts", mailWithTimeout({
+    method: "POST",
+    headers,
+    body: JSON.stringify({ address, password })
+  }, 4500));
+  if (!accRes.ok) throw new Error("ساخت حساب ناموفق (" + accRes.status + ")");
+
+  const tokRes = await fetch(base + "/token", mailWithTimeout({
+    method: "POST",
+    headers,
+    body: JSON.stringify({ address, password })
+  }, 4500));
+  const tokData = await tokRes.json().catch(() => null);
+  if (!tokData || !tokData.token) throw new Error("توکن دریافت نشد");
+  return { provider: "mailtm", address, token: tokData.token, baseUrl: base };
+}
+
+async function createTempMailAccount() {
+  let lastError = "سرویس ایمیل موقت موقتاً در دسترس نیست";
+
+  // 1. Try Mail.tm first (fast fail on blocked IPs)
+  try {
+    return await tryMailTmStyle("https://api.mail.tm");
+  } catch (e) {
+    lastError = e?.message || String(e);
+  }
+
+  // 2. GuerrillaMail (works reliably from Cloudflare Workers edge)
+  try {
+    const gRes = await fetch(
+      "https://api.guerrillamail.com/ajax.php?f=get_email_address&ip=127.0.0.1&agent=MargoBot",
+      mailWithTimeout({ headers: { "Accept": "application/json", "User-Agent": "Mozilla/5.0" } }, 5000)
+    );
+    if (gRes.ok) {
+      const gData = await gRes.json().catch(() => null);
+      if (gData && gData.email_addr && gData.sid_token) {
+        return {
+          provider: "guerrilla",
+          address: gData.email_addr,
+          sidToken: gData.sid_token
+        };
+      }
+    } else {
+      lastError = "GuerrillaMail HTTP " + gRes.status;
+    }
+  } catch (e) {
+    lastError = e?.message || String(e);
+  }
+
+  // 3. Maildrop.cc GraphQL fallback (works reliably from Cloudflare Workers edge)
+  try {
+    const mailbox = "margo" + Math.random().toString(36).substring(2, 10);
+    const mdRes = await fetch("https://api.maildrop.cc/graphql", mailWithTimeout({
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Accept": "application/json", "User-Agent": "Mozilla/5.0" },
+      body: JSON.stringify({ query: "query { inbox(mailbox: \"" + mailbox + "\") { id } }" })
+    }, 5000));
+    if (mdRes.ok) {
+      const mdJson = await mdRes.json().catch(() => null);
+      if (mdJson && mdJson.data && Array.isArray(mdJson.data.inbox)) {
+        return {
+          provider: "maildrop",
+          address: mailbox + "@maildrop.cc",
+          mailbox
+        };
+      }
+    }
+  } catch (e) {
+    lastError = e?.message || String(e);
+  }
+
+  // 4. Mail.gw final fallback
+  try {
+    return await tryMailTmStyle("https://api.mail.gw");
+  } catch (e) {
+    lastError = e?.message || String(e);
+  }
+
   throw new Error(lastError);
+}
+
+async function fetchTempMailInbox(acc) {
+  if (acc.provider === "guerrilla" && acc.sidToken) {
+    const listRes = await fetch(
+      "https://api.guerrillamail.com/ajax.php?f=get_email_list&offset=0&sid_token=" + encodeURIComponent(acc.sidToken),
+      mailWithTimeout({ headers: { "Accept": "application/json", "User-Agent": "Mozilla/5.0" } }, 6000)
+    );
+    if (!listRes || !listRes.ok) return null;
+    const data = await listRes.json().catch(() => ({}));
+    const rawList = Array.isArray(data?.list) ? data.list : [];
+    if (rawList.length === 0) return [];
+    const first = rawList[0];
+    const detRes = await fetch(
+      "https://api.guerrillamail.com/ajax.php?f=fetch_email&email_id=" + encodeURIComponent(String(first.mail_id)) + "&sid_token=" + encodeURIComponent(acc.sidToken),
+      mailWithTimeout({ headers: { "Accept": "application/json", "User-Agent": "Mozilla/5.0" } }, 6000)
+    ).catch(() => null);
+    const detail = detRes && detRes.ok ? await detRes.json().catch(() => first) : first;
+    return rawList.map((m, idx) => ({
+      from: m.mail_from || "نامشخص",
+      subject: m.mail_subject || "(بدون عنوان)",
+      body: idx === 0
+        ? stripMailHtml(detail?.mail_body || m.mail_excerpt || "")
+        : stripMailHtml(m.mail_excerpt || "")
+    }));
+  }
+
+  if (acc.provider === "maildrop" && acc.mailbox) {
+    const listRes = await fetch("https://api.maildrop.cc/graphql", mailWithTimeout({
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Accept": "application/json", "User-Agent": "Mozilla/5.0" },
+      body: JSON.stringify({ query: "query { inbox(mailbox: \"" + acc.mailbox + "\") { id headerfrom subject date } }" })
+    }, 6000));
+    if (!listRes || !listRes.ok) return null;
+    const data = await listRes.json().catch(() => ({}));
+    const rawList = data?.data?.inbox || [];
+    if (rawList.length === 0) return [];
+    const first = rawList[0];
+    const detRes = await fetch("https://api.maildrop.cc/graphql", mailWithTimeout({
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Accept": "application/json", "User-Agent": "Mozilla/5.0" },
+      body: JSON.stringify({ query: "query { message(mailbox: \"" + acc.mailbox + "\", id: \"" + first.id + "\") { id headerfrom subject data html } }" })
+    }, 6000)).catch(() => null);
+    const detJson = detRes && detRes.ok ? await detRes.json().catch(() => null) : null;
+    const detail = detJson?.data?.message || {};
+    return rawList.map((m, idx) => ({
+      from: m.headerfrom || "نامشخص",
+      subject: m.subject || "(بدون عنوان)",
+      body: idx === 0 ? (detail.data || stripMailHtml(detail.html || "")) : ""
+    }));
+  }
+
+  if (!acc.token) return null;
+  const base = acc.baseUrl || "https://api.mail.tm";
+  const msgRes = await fetch(base + "/messages", mailWithTimeout({
+    headers: {
+      "Authorization": "Bearer " + acc.token,
+      "Accept": "application/json",
+      "User-Agent": "Mozilla/5.0 (compatible; MargoBot/3.1)"
+    }
+  }, 7000)).catch(() => null);
+  if (!msgRes || !msgRes.ok) return null;
+  const msgData = await msgRes.json().catch(() => ({}));
+  const list = msgData?.["hydra:member"] || [];
+  if (list.length === 0) return [];
+  const first = list[0];
+  const detail = await fetch(base + "/messages/" + first.id, mailWithTimeout({
+    headers: {
+      "Authorization": "Bearer " + acc.token,
+      "Accept": "application/json"
+    }
+  }, 6000)).then(r => r.json()).catch(() => first);
+  return list.map((m, idx) => ({
+    from: m.from?.address || "نامشخص",
+    subject: m.subject || "(بدون عنوان)",
+    body: idx === 0 ? (detail.text || stripMailHtml(detail.html) || first.intro || "") : (m.intro || "")
+  }));
 }
 
 async function handleBotEvent(ctx) {
@@ -1453,46 +1662,21 @@ async function handleBotEvent(ctx) {
 
   if (ctx.buttonId === "mail_inbox" || ctx.text === "/inbox") {
     const acc = await ctx.kvGet("mail_" + ctx.userId, null);
-    if (!acc || !acc.token) {
+    if (!acc || !acc.address) {
       await ctx.reply("ابتدا یک ایمیل موقت بسازید:", buttons);
       return;
     }
-    const base = acc.baseUrl || "https://api.mail.tm";
-    const withSig = (o) => {
-      if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
-        o.signal = AbortSignal.timeout(7000);
-      }
-      return o;
-    };
-    const msgRes = await fetch(base + "/messages", withSig({
-      headers: {
-        "Authorization": "Bearer " + acc.token,
-        "Accept": "application/json",
-        "User-Agent": "Mozilla/5.0 (compatible; MargoBot/3.1)"
-      }
-    })).catch(() => null);
-    if (!msgRes || !msgRes.ok) {
+    const items = await fetchTempMailInbox(acc);
+    if (items === null) {
       await ctx.reply("⚠️ اتصال به صندوق ورودی برقرار نشد. می‌توانید یک ایمیل جدید بسازید:", buttons);
       return;
     }
-    const msgData = await msgRes.json().catch(() => ({}));
-    const list = msgData?.["hydra:member"] || [];
-    if (list.length === 0) {
+    if (items.length === 0) {
       await ctx.reply("📭 صندوق ورودی (" + acc.address + ") هنوز خالی است.", buttons);
       return;
     }
-    const first = list[0];
-    const detail = await fetch(base + "/messages/" + first.id, withSig({
-      headers: {
-        "Authorization": "Bearer " + acc.token,
-        "Accept": "application/json"
-      }
-    })).then(r => r.json()).catch(() => first);
-
-    const preview = list.slice(0, 4).map((m, i) => (i + 1) + ". از: " + (m.from?.address || "نامشخص") + "\nموضوع: " + (m.subject || "(بدون عنوان)")).join("\n\n");
-    const rawHtml = Array.isArray(detail.html) ? detail.html.join(" ") : String(detail.html || "");
-    const cleanFromHtml = rawHtml.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
-    const bodyText = (detail.text || cleanFromHtml || first.intro || "").slice(0, 1200);
+    const preview = items.slice(0, 4).map((m, i) => (i + 1) + ". از: " + m.from + "\nموضوع: " + m.subject).join("\n\n");
+    const bodyText = String(items[0].body || "").slice(0, 1200);
     await ctx.reply(
       "📬 صندوق ایمیل: " + acc.address + "\n\n" + preview + "\n\n📄 متن آخرین ایمیل:\n" + (bodyText || "(محتوای متنی ندارد)"),
       buttons
@@ -1502,7 +1686,7 @@ async function handleBotEvent(ctx) {
 
   const existing = await ctx.kvGet("mail_" + ctx.userId, null);
   const currentInfo = existing ? ("\n\n📩 ایمیل فعلی شما:\n" + existing.address) : "";
-  await ctx.reply("📧 ربات ایمیل موقت واقعی (Mail.tm / Mail.gw)" + currentInfo, buttons);
+  await ctx.reply("📧 ربات ایمیل موقت واقعی (ساخت آنی و دریافت کد تایید)" + currentInfo, buttons);
 }
 """.trimIndent()
 
@@ -1630,18 +1814,25 @@ function extractYoutubeId(rawUrl) {
 async function fetchYoutubeDirectStreams(videoId) {
   if (!videoId) return null;
   const clients = [
-    { clientName: "ANDROID", clientVersion: "19.09.37", androidSdkVersion: 30, hl: "fa" },
-    { clientName: "IOS", clientVersion: "19.09.3", deviceModel: "iPhone14,3", hl: "fa" }
+    {
+      ua: "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12) gzip",
+      client: { clientName: "ANDROID_VR", clientVersion: "1.60.19", androidSdkVersion: 32, osName: "Android", osVersion: "12", hl: "fa" }
+    },
+    {
+      ua: "com.google.ios.youtube/19.29.1 (iPhone16,2; U; CPU iOS 17_5 like Mac OS X)",
+      client: { clientName: "IOS", clientVersion: "19.29.1", deviceModel: "iPhone16,2", hl: "fa" }
+    }
   ];
-  for (const client of clients) {
+  let fallbackMeta = null;
+  for (const entry of clients) {
     try {
       const opts = {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "User-Agent": client.clientName === "ANDROID" ? "com.google.android.youtube/19.09.37 (Linux; U; Android 11) gzip" : "com.google.ios.youtube/19.09.3 (iPhone14,3; U; CPU iOS 15_6 like Mac OS X)"
+          "User-Agent": entry.ua
         },
-        body: JSON.stringify({ videoId, context: { client } })
+        body: JSON.stringify({ videoId, context: { client: entry.client } })
       };
       if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
         opts.signal = AbortSignal.timeout(7000);
@@ -1655,10 +1846,15 @@ async function fetchYoutubeDirectStreams(videoId) {
       const muxedMp4 = (sd.formats || []).filter(f => f.url && String(f.mimeType || "").includes("video/mp4"))
         .sort((a, b) => Number(b.height || 0) - Number(a.height || 0));
       const audioOnly = (sd.adaptiveFormats || []).filter(f => f.url && String(f.mimeType || "").includes("audio/"))
-        .sort((a, b) => Number(b.bitrate || 0) - Number(a.bitrate || 0));
+        .sort((a, b) => {
+          const aM4a = String(a.mimeType || "").includes("audio/mp4") ? 1 : 0;
+          const bM4a = String(b.mimeType || "").includes("audio/mp4") ? 1 : 0;
+          if (bM4a !== aM4a) return bM4a - aM4a;
+          return Number(b.bitrate || 0) - Number(a.bitrate || 0);
+        });
       const videoUrl = muxedMp4[0]?.url || allFormats.find(f => String(f.mimeType || "").includes("video/"))?.url || "";
       const audioUrl = audioOnly[0]?.url || "";
-      if (videoUrl || audioUrl || details.title) {
+      if (videoUrl || audioUrl) {
         return {
           title: details.title || "",
           author: details.author || "",
@@ -1666,6 +1862,16 @@ async function fetchYoutubeDirectStreams(videoId) {
           videoUrl,
           audioUrl,
           qualityLabel: muxedMp4[0]?.qualityLabel || (muxedMp4[0]?.height ? (muxedMp4[0].height + "p") : "MP4")
+        };
+      }
+      if (!fallbackMeta && details.title) {
+        fallbackMeta = {
+          title: details.title,
+          author: details.author || "",
+          thumbnail: "https://i.ytimg.com/vi/" + videoId + "/hqdefault.jpg",
+          videoUrl: "",
+          audioUrl: "",
+          qualityLabel: "MP4"
         };
       }
     } catch {}
@@ -1693,7 +1899,7 @@ async function fetchYoutubeDirectStreams(videoId) {
       }
     }
   } catch {}
-  return null;
+  return fallbackMeta;
 }
 
 async function handleBotEvent(ctx) {
@@ -1988,6 +2194,712 @@ async function handleBotEvent(ctx) {
     "\n🔗 کد دعوت شما: /start ref_" + ctx.userId,
     [[{ id: "refresh_ref", label: "بروزرسانی آمار دعوت 🔄" }]]
   );
+}
+""".trimIndent()
+
+    private fun worldWarHandler(): String = """
+const WW_COUNTRIES = {
+  iran: { id: "iran", name: "ایران 🇮🇷", bonus: "اقتصاد و موشکی" },
+  russia: { id: "russia", name: "روسیه 🇷🇺", bonus: "زرهی و پدافند" },
+  germany: { id: "germany", name: "آلمان 🇩🇪", bonus: "صنعت و تانک" },
+  usa: { id: "usa", name: "آمریکا 🇺🇸", bonus: "نیروی هوایی" },
+  china: { id: "china", name: "چین 🇨🇳", bonus: "پیاده‌نظام و تولید" },
+  turkey: { id: "turkey", name: "ترکیه 🇹🇷", bonus: "پهپاد و چابکی" }
+};
+
+const WW_UNITS = {
+  infantry: { name: "سرباز پیاده 🪖", batch: 25, coins: 900, oil: 0, steel: 15, atk: 2, def: 2 },
+  tanks: { name: "تانک سنگین 🚜", batch: 3, coins: 1100, oil: 25, steel: 45, atk: 22, def: 18 },
+  jets: { name: "جنگنده بمب‌افکن ✈️", batch: 1, coins: 1300, oil: 50, steel: 30, atk: 55, def: 20 },
+  airdef: { name: "سامانه پدافند هوایی 🛡️", batch: 2, coins: 1050, oil: 10, steel: 40, atk: 8, def: 58 },
+  missiles: { name: "موشک بالستیک 🚀", batch: 1, coins: 1700, oil: 60, steel: 60, atk: 125, def: 0 }
+};
+
+function wwCalcPower(p) {
+  const atk = (p.infantry || 0) * 2 + (p.tanks || 0) * 22 + (p.jets || 0) * 55 + (p.airdef || 0) * 8 + (p.missiles || 0) * 125;
+  const def = (p.infantry || 0) * 2 + (p.tanks || 0) * 18 + (p.jets || 0) * 20 + (p.airdef || 0) * 58;
+  return { atk, def, total: Math.round((atk + def) / 2) + (p.ecoLevel || 1) * 40 };
+}
+
+function wwCreateNation(userId, chatId, platform, countryName, startCoins) {
+  return {
+    userId,
+    chatId,
+    platform,
+    country: countryName,
+    coins: startCoins,
+    oil: 300,
+    steel: 300,
+    ecoLevel: 1,
+    infantry: 50,
+    tanks: 4,
+    jets: 1,
+    airdef: 2,
+    missiles: 1,
+    score: 100,
+    wins: 0,
+    losses: 0,
+    alliance: "",
+    shieldUntil: 0,
+    lastCollectAt: 0,
+    lastAttackAt: 0,
+    lastDailyAt: 0,
+    createdAt: Date.now()
+  };
+}
+
+function wwMainMenu() {
+  return [
+    [{ id: "ww_status", label: "وضعیت کشور و ارتش 🎖️" }, { id: "ww_economy", label: "اقتصاد و منابع ⛏️" }],
+    [{ id: "ww_shop", label: "کارخانه تسلیحات 🏭" }, { id: "ww_war", label: "جبهه نبرد و حمله ⚔️" }],
+    [{ id: "ww_alliance", label: "ائتلاف و دیپلماسی 🤝" }, { id: "ww_top", label: "رتبه‌بندی جهانی 🏆" }],
+    [{ id: "ww_daily", label: "پاداش روزانه 🎁" }, { id: "ww_advisor", label: "فرمانده هوش مصنوعی 🧠" }]
+  ];
+}
+
+async function wwSyncWorldIndex(ctx, p) {
+  const world = await ctx.kvGet("ww_world", []);
+  const arr = Array.isArray(world) ? world : [];
+  const pwr = wwCalcPower(p);
+  const summary = {
+    userId: p.userId,
+    chatId: p.chatId,
+    platform: p.platform,
+    country: p.country,
+    score: p.score || 0,
+    power: pwr.total,
+    alliance: p.alliance || "",
+    shieldUntil: p.shieldUntil || 0,
+    updatedAt: Date.now()
+  };
+  const idx = arr.findIndex(x => x.userId === p.userId);
+  if (idx >= 0) arr[idx] = summary;
+  else arr.unshift(summary);
+  arr.sort((a, b) => (b.score || 0) - (a.score || 0));
+  await ctx.kvPut("ww_world", arr.slice(0, 80));
+}
+
+async function wwSavePlayer(ctx, p) {
+  p.chatId = ctx.chatId;
+  p.platform = ctx.platform;
+  await ctx.kvPut("ww_p_" + p.userId, p);
+  await wwSyncWorldIndex(ctx, p);
+}
+
+async function wwCallCommanderAi(cfg, env, systemPrompt, userPrompt) {
+  const key = String(env.AI_API_KEY || "").trim();
+  const optsTimeout = () => (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function")
+    ? AbortSignal.timeout(5500)
+    : undefined;
+
+  if (key.startsWith("AIza")) {
+    try {
+      const res = await fetch(
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=" + encodeURIComponent(key),
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: optsTimeout(),
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: systemPrompt }] },
+            contents: [{ role: "user", parts: [{ text: userPrompt }] }]
+          })
+        }
+      );
+      const data = await res.json().catch(() => null);
+      const txt = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (txt) return txt.trim();
+    } catch {}
+  } else if (key.startsWith("sk-")) {
+    try {
+      const endpoint = key.startsWith("sk-or-")
+        ? "https://openrouter.ai/api/v1/chat/completions"
+        : "https://api.openai.com/v1/chat/completions";
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Authorization": "Bearer " + key },
+        signal: optsTimeout(),
+        body: JSON.stringify({
+          model: key.startsWith("sk-or-") ? "openai/gpt-4o-mini" : "gpt-4o-mini",
+          messages: [{ role: "system", content: systemPrompt }, { role: "user", content: userPrompt }]
+        })
+      });
+      const data = await res.json().catch(() => null);
+      const txt = data?.choices?.[0]?.message?.content;
+      if (txt) return txt.trim();
+    } catch {}
+  }
+
+  if (env.AI) {
+    try {
+      const aiOut = await env.AI.run("@cf/meta/llama-3.1-8b-instruct", {
+        messages: [{ role: "system", content: systemPrompt }, { role: "user", content: userPrompt }]
+      });
+      const txt = aiOut?.response || aiOut?.result?.response;
+      if (txt) return String(txt).trim();
+    } catch {}
+  }
+  return "";
+}
+
+function wwBuildOfflineAdvice(p, pwr) {
+  const tips = [];
+  if (p.coins < 1500) tips.push("خزانه شما کم است؛ فوراً از بخش اقتصاد مالیات و منابع جمع‌آوری کنید.");
+  if (p.airdef < 4) tips.push("پدافند هوایی کشور ضعیف است؛ حداقل ۲ سامانه پدافند برای مقابله با بمباران بسازید.");
+  if (pwr.atk < pwr.def * 0.9) tips.push("قدرت تهاجمی از دفاعی عقب‌تر است؛ تانک سنگین و جنگنده اضافه کنید.");
+  if (!p.alliance) tips.push("هنوز عضو ائتلافی نیستید؛ با ساخت یا عضویت در ائتلاف، امنیت کشور را بالا ببرید.");
+  if (tips.length === 0) tips.push("ارتش در وضعیت توازن عالی است! برای فتح رده اول جهانی، به پایگاه دشمن یا رقبا حمله کنید.");
+  return "🧠 تحلیل ستاد فرماندهی برای «" + p.country + "»:\n" +
+    "⚔️ قدرت حمله: " + pwr.atk + " | 🛡️ قدرت دفاع: " + pwr.def + "\n\n" +
+    tips.map((t, i) => (i + 1) + ". " + t).join("\n");
+}
+
+function wwCountryPickerButtons() {
+  return [
+    [{ id: "ww_pick_iran", label: "ایران 🇮🇷" }, { id: "ww_pick_russia", label: "روسیه 🇷🇺" }],
+    [{ id: "ww_pick_germany", label: "آلمان 🇩🇪" }, { id: "ww_pick_usa", label: "آمریکا 🇺🇸" }],
+    [{ id: "ww_pick_china", label: "چین 🇨🇳" }, { id: "ww_pick_turkey", label: "ترکیه 🇹🇷" }]
+  ];
+}
+
+async function handleBotEvent(ctx, env) {
+  const cfg = ctx.config || {};
+  const worldName = String(cfg.WORLD_NAME || "نبرد جهانی مارگو — فصل ۱").trim();
+  const startCoins = Math.max(1000, Number(cfg.START_COINS || 5000) || 5000);
+  const atkCooldownSec = Math.max(15, Number(cfg.ATTACK_COOLDOWN_SEC || 90) || 90);
+  const lorePrompt = String(
+    cfg.WORLD_LORE_PROMPT ||
+    "تو فرمانده کل و تحلیل‌گر ارشد یک بازی استراتژیک جنگ جهانی فارسی‌زبان هستی. با لحنی حماسی و تاکتیکی وضعیت کشور و نبرد را در ۳ خط تحلیل کن."
+  ).trim();
+
+  // Admin Commands
+  if (ctx.isAdmin()) {
+    if (ctx.text === "/ww_admin") {
+      const world = await ctx.kvGet("ww_world", []);
+      await ctx.reply(
+        "👑 پنل فرماندهی ادمین جنگ جهانی\n" +
+        "🌍 دنیا: " + worldName + "\n" +
+        "🏳️ تعداد کل کشورها: " + (Array.isArray(world) ? world.length : 0) + "\n\n" +
+        "دستورات ادمین:\n" +
+        "• /ww_event متن_خبر — ارسال بیانیه فوری برای همه بازیکنان\n" +
+        "• /ww_gift شناسه_کاربر مقدار_سکه — اهدای سکه جنگی\n" +
+        "• /ww_reset — ریست کردن رده‌بندی فصل جدید",
+        wwMainMenu()
+      );
+      return;
+    }
+    if (ctx.text.startsWith("/ww_gift ")) {
+      const parts = ctx.text.replace("/ww_gift ", "").trim().split(/\s+/);
+      const targetId = parts[0];
+      const amt = Number(parts[1] || 0);
+      if (!targetId || !amt) {
+        await ctx.reply("فرمت: /ww_gift USER_ID 5000");
+        return;
+      }
+      const target = await ctx.kvGet("ww_p_" + targetId, null);
+      if (!target) {
+        await ctx.reply("❌ بازیکنی با شناسه " + targetId + " پیدا نشد.");
+        return;
+      }
+      target.coins = Number(target.coins || 0) + amt;
+      await ctx.kvPut("ww_p_" + target.userId, target);
+      await wwSyncWorldIndex(ctx, target);
+      await ctx.sendTo(target.chatId, "🎁 کمک اضطراری فرماندهی کل: +" + amt + " سکه به خزانه «" + target.country + "» واریز شد!");
+      await ctx.reply("✅ مبلغ " + amt + " سکه به «" + target.country + "» اهدا شد.");
+      return;
+    }
+    if (ctx.text.startsWith("/ww_event ")) {
+      const news = ctx.text.replace("/ww_event ", "").trim();
+      const world = await ctx.kvGet("ww_world", []);
+      let sent = 0;
+      for (const w of (Array.isArray(world) ? world : []).slice(0, 40)) {
+        if (w.chatId) {
+          await sendToPlatform(ctx.env, w.platform || ctx.platform, w.chatId, "🚨 بیانیه فوری ستاد جنگ جهانی:\n\n" + news, [], ctx._outbox);
+          sent++;
+        }
+      }
+      await ctx.reply("📢 بیانیه جنگ جهانی برای " + sent + " فرمانده ارسال شد.");
+      return;
+    }
+    if (ctx.text === "/ww_reset") {
+      await ctx.kvPut("ww_world", []);
+      await ctx.kvPut("ww_alliances", {});
+      await ctx.reply("♻️ جدول رده‌بندی و ائتلاف‌ها برای فصل جدید ریست شد.");
+      return;
+    }
+  }
+
+  let player = await ctx.kvGet("ww_p_" + ctx.userId, null);
+
+  if (ctx.buttonId.startsWith("ww_pick_")) {
+    const code = ctx.buttonId.replace("ww_pick_", "");
+    const c = WW_COUNTRIES[code];
+    if (c) {
+      if (!player) {
+        player = wwCreateNation(ctx.userId, ctx.chatId, ctx.platform, c.name, startCoins);
+      } else {
+        player.country = c.name;
+      }
+      await wwSavePlayer(ctx, player);
+      await ctx.reply(
+        "🎖️ فرمانده! پرچم «" + player.country + "» در " + worldName + " برافراشته شد!\n" +
+        "⭐ مزیت استراتژیک: " + c.bonus + "\n" +
+        "💰 خزانه اولیه: " + player.coins + " سکه | 🛢️ نفت: " + player.oil + " | 🔩 فولاد: " + player.steel + "\n\n" +
+        "از منوی فرماندهی زیر کشور خود را قدرتمند کنید و به رده اول جهان برسید:",
+        wwMainMenu()
+      );
+      return;
+    }
+  }
+
+  if (ctx.text.startsWith("/country ")) {
+    const customName = ctx.text.replace("/country ", "").trim().slice(0, 28);
+    if (customName) {
+      if (!player) {
+        player = wwCreateNation(ctx.userId, ctx.chatId, ctx.platform, "🏴 " + customName, startCoins);
+      } else {
+        player.country = "🏴 " + customName;
+      }
+      await wwSavePlayer(ctx, player);
+      await ctx.reply("✅ کشور اختصاصی «" + player.country + "» با خزانه " + player.coins + " سکه ثبت شد!", wwMainMenu());
+      return;
+    }
+  }
+
+  if (!player) {
+    await ctx.reply(
+      "🌍 به «" + worldName + "» خوش آمدید!\n\n" +
+      "در این نبرد جهانی، فرماندهی یک کشور را برعهده بگیرید؛ منابع استخراج کنید، ارتش و موشک بالستیک بسازید، ائتلاف تشکیل دهید و امپراتوری خود را بسازید.\n\n" +
+      "👇 کشور خود را انتخاب کنید (یا با دستور /country نام_دلخواه کشور خودتان را بسازید):",
+      wwCountryPickerButtons()
+    );
+    return;
+  }
+
+  const pwr = wwCalcPower(player);
+  const now = Date.now();
+  const shieldRemMin = player.shieldUntil > now ? Math.ceil((player.shieldUntil - now) / 60000) : 0;
+
+  if (ctx.text === "/start" || ctx.text === "/help" || ctx.buttonId === "ww_home" || ctx.buttonId === "ww_status") {
+    await ctx.reply(
+      "🎖️ اتاق فرماندهی «" + player.country + "»\n" +
+      "🌍 " + worldName + "\n" +
+      "━━━━━━━━━━━━━━━\n" +
+      "💰 سکه: " + Math.round(player.coins) + " | 🛢️ نفت: " + Math.round(player.oil) + " | 🔩 فولاد: " + Math.round(player.steel) + "\n" +
+      "🏭 سطح اقتصاد: " + player.ecoLevel + " | 🤝 ائتلاف: " + (player.alliance || "مستقل") + "\n" +
+      "🛡️ سپر دفاعی: " + (shieldRemMin > 0 ? (shieldRemMin + " دقیقه فعال ✅") : "خاموش ⚪") + "\n" +
+      "━━━━━━━━━━━━━━━\n" +
+      "🪖 پیاده: " + player.infantry + " | 🚜 تانک: " + player.tanks + "\n" +
+      "✈️ جنگنده: " + player.jets + " | 🛡️ پدافند: " + player.airdef + " | 🚀 موشک: " + player.missiles + "\n" +
+      "⚔️ قدرت حمله: " + pwr.atk + " | 🛡️ دفاع: " + pwr.def + "\n" +
+      "🏆 امتیاز جنگ: " + player.score + " (برد: " + player.wins + " / باخت: " + player.losses + ")",
+      wwMainMenu()
+    );
+    return;
+  }
+
+  if (ctx.buttonId === "ww_economy") {
+    const upgCost = player.ecoLevel * 1500;
+    const yieldCoins = 1000 + player.ecoLevel * 450;
+    await ctx.reply(
+      "⛏️ وزارت اقتصاد و منابع «" + player.country + "»\n\n" +
+      "🏭 سطح فعلی اقتصاد: " + player.ecoLevel + "\n" +
+      "💵 درآمد هر نوبت استخراج: " + yieldCoins + " سکه + نفت و فولاد\n" +
+      "📈 هزینه ارتقا به سطح " + (player.ecoLevel + 1) + ": " + upgCost + " سکه\n" +
+      "🛡️ هزینه خرید سپر صلح ۳۰ دقیقه‌ای: 900 سکه",
+      [
+        [{ id: "ww_collect", label: "جمع‌آوری مالیات و منابع ⛏️" }],
+        [{ id: "ww_upgrade_eco", label: "ارتقای اقتصاد (" + upgCost + " سکه) 📈" }],
+        [{ id: "ww_shield", label: "خرید سپر دفاعی ۳۰ دقیقه (900 سکه) 🛡️" }],
+        [{ id: "ww_home", label: "بازگشت به اتاق فرمان 🔙" }]
+      ]
+    );
+    return;
+  }
+
+  if (ctx.buttonId === "ww_collect") {
+    const waitMs = 60000;
+    const remSec = Math.ceil((waitMs - (now - (player.lastCollectAt || 0))) / 1000);
+    if (remSec > 0) {
+      await ctx.reply("⏳ کارخانه‌ها در حال استخراج هستند! " + remSec + " ثانیه دیگر دوباره جمع‌آوری کنید.", wwMainMenu());
+      return;
+    }
+    const gainCoins = 1000 + player.ecoLevel * 450;
+    const gainOil = 120 + player.ecoLevel * 45;
+    const gainSteel = 120 + player.ecoLevel * 45;
+    player.coins += gainCoins;
+    player.oil += gainOil;
+    player.steel += gainSteel;
+    player.lastCollectAt = now;
+    await wwSavePlayer(ctx, player);
+    await ctx.reply(
+      "✅ منابع استخراج و به خزانه واریز شد:\n+" + gainCoins + " 💰 سکه\n+" + gainOil + " 🛢️ نفت\n+" + gainSteel + " 🔩 فولاد",
+      wwMainMenu()
+    );
+    return;
+  }
+
+  if (ctx.buttonId === "ww_upgrade_eco") {
+    const cost = player.ecoLevel * 1500;
+    if (player.coins < cost) {
+      await ctx.reply("❌ سکه کافی نیست! برای ارتقای اقتصاد به " + cost + " سکه نیاز دارید.", wwMainMenu());
+      return;
+    }
+    player.coins -= cost;
+    player.ecoLevel += 1;
+    player.score += 20;
+    await wwSavePlayer(ctx, player);
+    await ctx.reply("🎉 اقتصاد کشور به سطح " + player.ecoLevel + " ارتقا یافت! درآمد شما ۲۵٪ افزایش پیدا کرد.", wwMainMenu());
+    return;
+  }
+
+  if (ctx.buttonId === "ww_shield") {
+    if (player.coins < 900) {
+      await ctx.reply("❌ برای فعال‌سازی سپر دفاعی ۹۰۰ سکه نیاز دارید.", wwMainMenu());
+      return;
+    }
+    player.coins -= 900;
+    player.shieldUntil = now + 30 * 60000;
+    await wwSavePlayer(ctx, player);
+    await ctx.reply("🛡️ سپر دفاعی کشور به مدت ۳۰ دقیقه فعال شد! هیچ کشوری نمی‌تواند شما را غارت کند.", wwMainMenu());
+    return;
+  }
+
+  if (ctx.buttonId === "ww_daily") {
+    const cooldownMs = 20 * 3600 * 1000;
+    if (now - (player.lastDailyAt || 0) < cooldownMs) {
+      const remHrs = Math.ceil((cooldownMs - (now - player.lastDailyAt)) / 3600000);
+      await ctx.reply("⏳ پاداش روزانه تدارکات قبلاً دریافت شده است. حدود " + remHrs + " ساعت دیگر برگردید.", wwMainMenu());
+      return;
+    }
+    player.coins += 2500;
+    player.oil += 220;
+    player.steel += 220;
+    player.lastDailyAt = now;
+    await wwSavePlayer(ctx, player);
+    await ctx.reply("🎁 محموله تدارکات روزانه رسید!\n+2500 💰 سکه | +220 🛢️ نفت | +220 🔩 فولاد", wwMainMenu());
+    return;
+  }
+
+  if (ctx.buttonId === "ww_shop") {
+    const shopText =
+      "🏭 کارخانه تسلیحات نظامی\n" +
+      "خزانه شما: " + Math.round(player.coins) + " 💰 | " + Math.round(player.oil) + " 🛢️ | " + Math.round(player.steel) + " 🔩\n\n" +
+      Object.entries(WW_UNITS).map(([k, u]) =>
+        "• " + u.name + " (×" + u.batch + ")\n  قیمت: " + u.coins + " سکه" +
+        (u.oil ? (" + " + u.oil + " نفت") : "") +
+        (u.steel ? (" + " + u.steel + " فولاد") : "") +
+        " | حمله +" + (u.atk * u.batch) + " دفاع +" + (u.def * u.batch)
+      ).join("\n\n");
+    await ctx.reply(shopText, [
+      [{ id: "ww_buy_infantry", label: "خرید ۲۵ سرباز 🪖 (900 سکه)" }],
+      [{ id: "ww_buy_tanks", label: "خرید ۳ تانک 🚜 (1100 سکه)" }, { id: "ww_buy_jets", label: "خرید ۱ جنگنده ✈️ (1300 سکه)" }],
+      [{ id: "ww_buy_airdef", label: "خرید ۲ پدافند 🛡️ (1050 سکه)" }, { id: "ww_buy_missiles", label: "خرید ۱ موشک 🚀 (1700 سکه)" }],
+      [{ id: "ww_home", label: "بازگشت به اتاق فرمان 🔙" }]
+    ]);
+    return;
+  }
+
+  if (ctx.buttonId.startsWith("ww_buy_")) {
+    const uKey = ctx.buttonId.replace("ww_buy_", "");
+    const u = WW_UNITS[uKey];
+    if (!u) {
+      await ctx.reply("واحد نظامی یافت نشد.", wwMainMenu());
+      return;
+    }
+    if (player.coins < u.coins || player.oil < u.oil || player.steel < u.steel) {
+      await ctx.reply(
+        "❌ منابع کافی ندارید!\nنیاز: " + u.coins + " سکه" + (u.oil ? (", " + u.oil + " نفت") : "") + (u.steel ? (", " + u.steel + " فولاد") : ""),
+        wwMainMenu()
+      );
+      return;
+    }
+    player.coins -= u.coins;
+    player.oil -= u.oil;
+    player.steel -= u.steel;
+    player[uKey] = Number(player[uKey] || 0) + u.batch;
+    player.score += 12;
+    await wwSavePlayer(ctx, player);
+    const nextPwr = wwCalcPower(player);
+    await ctx.reply(
+      "✅ +" + u.batch + " " + u.name + " به ارتش اضافه شد!\n⚔️ قدرت حمله جدید: " + nextPwr.atk + " | 🛡️ دفاع: " + nextPwr.def,
+      wwMainMenu()
+    );
+    return;
+  }
+
+  if (ctx.buttonId === "ww_war") {
+    const world = await ctx.kvGet("ww_world", []);
+    const opponents = (Array.isArray(world) ? world : [])
+      .filter(w => w.userId !== ctx.userId && (!player.alliance || w.alliance !== player.alliance))
+      .slice(0, 5);
+
+    const warButtons = [
+      [{ id: "ww_atk_ai", label: "⚔️ حمله به پایگاه ارتش دشمن (ماموریت فوری)" }]
+    ];
+    for (const op of opponents) {
+      const shielded = Number(op.shieldUntil || 0) > now;
+      warButtons.push([{
+        id: "ww_atk_" + op.userId,
+        label: (shielded ? "🛡️ " : "🎯 ") + op.country + " (قدرت: " + (op.power || 100) + ")"
+      }]);
+    }
+    warButtons.push([{ id: "ww_home", label: "بازگشت به اتاق فرمان 🔙" }]);
+
+    await ctx.reply(
+      "⚔️ جبهه نبرد جهانی\n" +
+      "قدرت حمله شما: " + pwr.atk + "\n\n" +
+      (opponents.length === 0
+        ? "در حال حاضر کشور رقیب دیگری ثبت نشده، می‌توانید به پایگاه ارتش دشمن حمله کنید و غنیمت بگیرید:"
+        : "هدف مورد نظر را از لیست زیر برای حمله انتخاب کنید:"),
+      warButtons
+    );
+    return;
+  }
+
+  if (ctx.buttonId === "ww_atk_ai") {
+    const cdRem = Math.ceil((atkCooldownSec * 1000 - (now - (player.lastAttackAt || 0))) / 1000);
+    if (cdRem > 0) {
+      await ctx.reply("⏳ یگان‌های تهاجمی در حال تجدید قوا هستند. " + cdRem + " ثانیه دیگر صبر کنید.", wwMainMenu());
+      return;
+    }
+    const enemyDef = Math.max(180, Math.round(pwr.atk * (0.72 + Math.random() * 0.45)));
+    const myAtk = Math.round(pwr.atk * (0.9 + Math.random() * 0.25));
+    player.lastAttackAt = now;
+    player.shieldUntil = 0;
+
+    if (myAtk >= enemyDef) {
+      const lootCoins = 950 + Math.floor(Math.random() * 750) + player.ecoLevel * 120;
+      const lootOil = 90 + Math.floor(Math.random() * 80);
+      const lootSteel = 90 + Math.floor(Math.random() * 80);
+      player.coins += lootCoins;
+      player.oil += lootOil;
+      player.steel += lootSteel;
+      player.wins += 1;
+      player.score += 30;
+      const lostInf = Math.min(player.infantry, Math.max(1, Math.floor(player.infantry * 0.06)));
+      player.infantry -= lostInf;
+      await wwSavePlayer(ctx, player);
+
+      await ctx.reply(
+        "💥 پیروزی درخشان در جبهه جهانی!\n" +
+        "⚔️ قدرت عملیات: " + myAtk + " در برابر دفاع دشمن: " + enemyDef + "\n\n" +
+        "🎁 غنائم جنگی:\n+" + lootCoins + " 💰 سکه | +" + lootOil + " 🛢️ نفت | +" + lootSteel + " 🔩 فولاد\n" +
+        "🏆 +۳۰ امتیاز جنگ | تلفات: " + lostInf + " سرباز",
+        wwMainMenu()
+      );
+    } else {
+      const lostInf = Math.min(player.infantry, Math.max(2, Math.floor(player.infantry * 0.14)));
+      const lostTank = player.tanks > 1 ? 1 : 0;
+      player.infantry -= lostInf;
+      player.tanks -= lostTank;
+      player.losses += 1;
+      player.score = Math.max(0, player.score - 8);
+      await wwSavePlayer(ctx, player);
+      await ctx.reply(
+        "⚠️ حمله به پایگاه دشمن با مقاومت شدید پدافند شکست خورد!\n" +
+        "⚔️ حمله شما: " + myAtk + " | 🛡️ دفاع دشمن: " + enemyDef + "\n" +
+        "تلفات: " + lostInf + " سرباز" + (lostTank ? " و ۱ تانک" : "") + "\n" +
+        "💡 ارتش و موشک‌های خود را تقویت کرده و دوباره حمله کنید.",
+        wwMainMenu()
+      );
+    }
+    return;
+  }
+
+  if (ctx.buttonId.startsWith("ww_atk_")) {
+    const targetId = ctx.buttonId.replace("ww_atk_", "");
+    const cdRem = Math.ceil((atkCooldownSec * 1000 - (now - (player.lastAttackAt || 0))) / 1000);
+    if (cdRem > 0) {
+      await ctx.reply("⏳ برای حمله بعدی " + cdRem + " ثانیه صبر کنید.", wwMainMenu());
+      return;
+    }
+    const target = await ctx.kvGet("ww_p_" + targetId, null);
+    if (!target) {
+      await ctx.reply("❌ کشور هدف یافت نشد.", wwMainMenu());
+      return;
+    }
+    if (Number(target.shieldUntil || 0) > now) {
+      await ctx.reply("🛡️ کشور «" + target.country + "» هم‌اکنون دارای سپر دفاعی فعال است و امکان حمله وجود ندارد!", wwMainMenu());
+      return;
+    }
+    const targetPwr = wwCalcPower(target);
+    const myAtk = Math.round(pwr.atk * (0.88 + Math.random() * 0.28));
+    const foeDef = Math.round(targetPwr.def * (0.88 + Math.random() * 0.25));
+    player.lastAttackAt = now;
+    player.shieldUntil = 0;
+
+    if (myAtk > foeDef) {
+      const lootCoins = Math.min(Math.round(target.coins * 0.22), 3500);
+      const lootOil = Math.min(Math.round(target.oil * 0.2), 300);
+      const lootSteel = Math.min(Math.round(target.steel * 0.2), 300);
+      player.coins += lootCoins;
+      player.oil += lootOil;
+      player.steel += lootSteel;
+      player.wins += 1;
+      player.score += 45;
+
+      target.coins = Math.max(0, target.coins - lootCoins);
+      target.oil = Math.max(0, target.oil - lootOil);
+      target.steel = Math.max(0, target.steel - lootSteel);
+      target.losses = (target.losses || 0) + 1;
+      target.infantry = Math.max(0, (target.infantry || 0) - Math.min(target.infantry || 0, 8));
+      target.shieldUntil = now + 15 * 60000;
+
+      await wwSavePlayer(ctx, player);
+      await ctx.kvPut("ww_p_" + target.userId, target);
+      await wwSyncWorldIndex(ctx, target);
+
+      if (target.chatId) {
+        await ctx.sendTo(
+          target.chatId,
+          "🚨 هشدار جنگ! کشور «" + player.country + "» به شما حمله کرد و پیروز شد!\n" +
+          "💸 غارت شده: " + lootCoins + " سکه، " + lootOil + " نفت، " + lootSteel + " فولاد\n" +
+          "🛡️ سپر اضطراری ۱۵ دقیقه‌ای برای محافظت از شما فعال شد.",
+          wwMainMenu()
+        );
+      }
+      await ctx.reply(
+        "🏆 پیروزی قاطع بر «" + target.country + "»!\n" +
+        "⚔️ قدرت حمله شما: " + myAtk + " | 🛡️ دفاع حریف: " + foeDef + "\n" +
+        "💰 غنائم: +" + lootCoins + " سکه | +" + lootOil + " نفت | +" + lootSteel + " فولاد\n" +
+        "⭐ +۴۵ امتیاز جهانی",
+        wwMainMenu()
+      );
+    } else {
+      player.losses += 1;
+      player.score = Math.max(0, player.score - 12);
+      const lostInf = Math.min(player.infantry, 6);
+      player.infantry -= lostInf;
+      target.wins = (target.wins || 0) + 1;
+      target.score = (target.score || 0) + 15;
+      await wwSavePlayer(ctx, player);
+      await ctx.kvPut("ww_p_" + target.userId, target);
+      await wwSyncWorldIndex(ctx, target);
+
+      if (target.chatId) {
+        await ctx.sendTo(
+          target.chatId,
+          "🛡️ دفاع قهرمانانه! حمله کشور «" + player.country + "» با قدرت دفاعی شما دفع شد (+۱۵ امتیاز دفاع)!",
+          wwMainMenu()
+        );
+      }
+      await ctx.reply(
+        "❌ حمله به «" + target.country + "» دفع شد!\n" +
+        "⚔️ حمله شما: " + myAtk + " | 🛡️ دفاع حریف: " + foeDef + "\n" +
+        "تلفات: " + lostInf + " سرباز.",
+        wwMainMenu()
+      );
+    }
+    return;
+  }
+
+  if (ctx.buttonId === "ww_alliance") {
+    const alliances = await ctx.kvGet("ww_alliances", {});
+    const names = Object.keys(alliances || {});
+    const btns = names.slice(0, 4).map(a => [{ id: "ww_joinally_" + a, label: "عضویت در ائتلاف «" + a + "» 🤝" }]);
+    btns.push([{ id: "ww_home", label: "بازگشت به اتاق فرمان 🔙" }]);
+    await ctx.reply(
+      "🤝 دیپلماسی و ائتلاف‌های نظامی\n" +
+      "ائتلاف فعلی شما: " + (player.alliance ? ("«" + player.alliance + "» ✅") : "بدون ائتلاف") + "\n\n" +
+      "دستورات ائتلاف:\n" +
+      "• ساخت ائتلاف جدید (۱۰۰۰ سکه):\n/ally_create نام_اتحاد\n" +
+      "• عضویت در ائتلاف:\n/ally_join نام_اتحاد\n" +
+      "• پیام به اعضای ائتلاف:\n/ally_chat متن_پیام\n\n" +
+      (names.length > 0 ? ("ائتلاف‌های فعال (" + names.length + "):\n" + names.map(n => "• " + n + " (" + (alliances[n]?.members?.length || 1) + " عضو)").join("\n")) : "هنوز ائتلافی ساخته نشده است؛ اولین پیمان نظامی را بسازید!"),
+      btns
+    );
+    return;
+  }
+
+  if (ctx.text.startsWith("/ally_create ")) {
+    const aName = ctx.text.replace("/ally_create ", "").trim().slice(0, 24);
+    if (!aName) return;
+    if (player.coins < 1000) {
+      await ctx.reply("❌ ساخت ائتلاف ۱۰۰۰ سکه هزینه دارد.", wwMainMenu());
+      return;
+    }
+    const alliances = await ctx.kvGet("ww_alliances", {});
+    if (alliances[aName]) {
+      await ctx.reply("❌ ائتلافی با نام «" + aName + "» از قبل وجود دارد.", wwMainMenu());
+      return;
+    }
+    player.coins -= 1000;
+    player.alliance = aName;
+    player.score += 25;
+    alliances[aName] = { leaderId: player.userId, members: [{ userId: player.userId, chatId: player.chatId, platform: player.platform, country: player.country }] };
+    await ctx.kvPut("ww_alliances", alliances);
+    await wwSavePlayer(ctx, player);
+    await ctx.reply("🤝 پیمان نظامی «" + aName + "» با موفقیت تاسیس شد!", wwMainMenu());
+    return;
+  }
+
+  if (ctx.text.startsWith("/ally_join ") || ctx.buttonId.startsWith("ww_joinally_")) {
+    const aName = ctx.buttonId.startsWith("ww_joinally_")
+      ? ctx.buttonId.replace("ww_joinally_", "")
+      : ctx.text.replace("/ally_join ", "").trim();
+    const alliances = await ctx.kvGet("ww_alliances", {});
+    const ally = alliances[aName];
+    if (!ally) {
+      await ctx.reply("❌ ائتلاف «" + aName + "» پیدا نشد.", wwMainMenu());
+      return;
+    }
+    player.alliance = aName;
+    if (!ally.members.some(m => m.userId === player.userId)) {
+      ally.members.push({ userId: player.userId, chatId: player.chatId, platform: player.platform, country: player.country });
+      await ctx.kvPut("ww_alliances", alliances);
+    }
+    await wwSavePlayer(ctx, player);
+    await ctx.reply("✅ شما رسماً به ائتلاف «" + aName + "» پیوستید!", wwMainMenu());
+    return;
+  }
+
+  if (ctx.text.startsWith("/ally_chat ")) {
+    if (!player.alliance) {
+      await ctx.reply("ابتدا عضو یک ائتلاف شوید.", wwMainMenu());
+      return;
+    }
+    const msg = ctx.text.replace("/ally_chat ", "").trim();
+    const alliances = await ctx.kvGet("ww_alliances", {});
+    const ally = alliances[player.alliance];
+    let delivered = 0;
+    for (const m of (ally?.members || [])) {
+      if (m.userId !== player.userId && m.chatId) {
+        await sendToPlatform(ctx.env, m.platform || ctx.platform, m.chatId, "📻 پیام ائتلاف «" + player.alliance + "» از " + player.country + ":\n" + msg, [], ctx._outbox);
+        delivered++;
+      }
+    }
+    await ctx.reply("📻 پیام نظامی شما به " + delivered + " عضو ائتلاف مخابره شد.", wwMainMenu());
+    return;
+  }
+
+  if (ctx.buttonId === "ww_top" || ctx.text === "/top") {
+    const world = await ctx.kvGet("ww_world", []);
+    const sorted = [...(Array.isArray(world) ? world : [])].sort((a, b) => (b.score || 0) - (a.score || 0)).slice(0, 10);
+    const txt = sorted.length === 0
+      ? "هنوز کشوری در جدول ثبت نشده است."
+      : sorted.map((w, i) =>
+          (i + 1) + ". " + w.country + " — 🏆 " + (w.score || 0) + " امتیاز | ⚔️ قدرت " + (w.power || 0) +
+          (w.alliance ? (" [" + w.alliance + "]") : "")
+        ).join("\n");
+    await ctx.reply("🏆 رده‌بندی ابرقدرت‌های " + worldName + ":\n\n" + txt, wwMainMenu());
+    return;
+  }
+
+  if (ctx.buttonId === "ww_advisor" || ctx.text.startsWith("/ask ") || ctx.text.length > 2) {
+    const q = ctx.text.startsWith("/ask ") ? ctx.text.replace("/ask ", "").trim() : (ctx.buttonId === "ww_advisor" ? "وضعیت فعلی کشور من را تحلیل کن و بهترین استراتژی بعدی را بگو." : ctx.text);
+    const snapshot = "کشور: " + player.country +
+      " | سکه: " + player.coins + " | نفت: " + player.oil + " | فولاد: " + player.steel +
+      " | سطح اقتصاد: " + player.ecoLevel +
+      " | پیاده: " + player.infantry + " | تانک: " + player.tanks + " | جنگنده: " + player.jets + " | پدافند: " + player.airdef + " | موشک: " + player.missiles +
+      " | قدرت حمله: " + pwr.atk + " | دفاع: " + pwr.def + " | امتیاز: " + player.score;
+    const aiReply = await wwCallCommanderAi(cfg, env, lorePrompt, "وضعیت فعلی:\n" + snapshot + "\n\nسوال فرمانده: " + q);
+    const finalReply = aiReply || wwBuildOfflineAdvice(player, pwr);
+    await ctx.reply(finalReply, wwMainMenu());
+    return;
+  }
+
+  await ctx.reply("🎖️ فرمانده «" + player.country + "»، از منوی زیر عملیات بعدی را انتخاب کنید:", wwMainMenu());
 }
 """.trimIndent()
 
