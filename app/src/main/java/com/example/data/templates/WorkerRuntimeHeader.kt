@@ -6,7 +6,7 @@ object WorkerRuntimeHeader {
         return """
 // ============================================================
 // Margo Bot Studio — Unified Cloudflare Worker Runtime
-// MARGO_RT_VER=5
+// MARGO_RT_VER=6
 // Bot: $safeName | Template: $templateId
 // Platforms: Telegram Bot API & Rubika Bot API v3
 // ============================================================
@@ -22,6 +22,7 @@ let __margoMemLogs = [];
 const __margoOutboxQueue = [];
 const __margoBtnMaps = new Map();
 let __margoLastEdgeLogTs = 0;
+const __MARGO_META = { bot: "$safeName", template: "$templateId" };
 
 function safeJsonParse(raw, fallback = {}) {
   try { return raw ? JSON.parse(raw) : fallback; } catch { return fallback; }
@@ -633,6 +634,140 @@ function normalizeIncoming(pathname, body) {
   return null;
 }
 
+function checkAdminApiAuth(request, env) {
+  const tok = String(request.headers.get("X-Admin-Token") || "");
+  const valid = String(env.ADMIN_API_TOKEN || env.TG_TOKEN || env.RUBIKA_TOKEN || "");
+  return valid.length > 0 && tok.length > 0 && tok === valid;
+}
+
+async function upsertRuntimeUser(env, event) {
+  const key = "u_" + event.platform + "_" + event.userId;
+  const now = Date.now();
+  const prev = await kvGetJson(env, key, null);
+  const rec = prev && typeof prev === "object" ? prev : {};
+  rec.id = String(event.userId);
+  rec.platform = event.platform;
+  rec.chatId = String(event.chatId);
+  if (event.firstName) rec.name = event.firstName;
+  if (event.username) rec.username = event.username;
+  if (!rec.joinedAt) rec.joinedAt = now;
+  rec.lastActive = now;
+  rec.msgs = (rec.msgs || 0) + 1;
+  if (!rec.status) rec.status = "active";
+  await kvPutJson(env, key, rec);
+  const idx = await kvGetJson(env, "_user_index", []);
+  if (!idx.includes(key)) {
+    idx.push(key);
+    await kvPutJson(env, "_user_index", idx.slice(-5000));
+  }
+  return rec;
+}
+
+async function adminFindUserRecord(env, userId) {
+  const id = String(userId || "");
+  if (!id) return null;
+  const direct1 = await kvGetJson(env, "u_telegram_" + id, null);
+  if (direct1 && direct1.id) return direct1;
+  const direct2 = await kvGetJson(env, "u_rubika_" + id, null);
+  if (direct2 && direct2.id) return direct2;
+  const idx = await kvGetJson(env, "_user_index", []);
+  for (const k of idx) {
+    const r = await kvGetJson(env, k, null);
+    if (r && String(r.id) === id) return r;
+  }
+  return null;
+}
+
+async function walletGet(env, userId) {
+  return await kvGetJson(env, "w_" + userId, { userId: String(userId), balance: 0, purchased: 0, spent: 0, lastTxAt: 0 });
+}
+
+async function finRecord(env, tx) {
+  const arr = await kvGetJson(env, "fin_transactions", []);
+  arr.unshift(tx);
+  await kvPutJson(env, "fin_transactions", arr.slice(0, 500));
+}
+
+async function walletAdjust(env, userId, delta, reason, meta) {
+  const m = meta || {};
+  const d = Math.round(Number(delta) || 0);
+  if (d === 0) return { ok: false, error: "zero_delta" };
+  const lockKey = "lock_w_" + userId;
+  const existingLock = await kvGetJson(env, lockKey, null);
+  if (existingLock) return { ok: false, error: "locked" };
+  await kvPutJson(env, lockKey, { t: Date.now() }, 8);
+  try {
+    const w = await walletGet(env, userId);
+    const next = (Number(w.balance) || 0) + d;
+    if (next < 0) return { ok: false, error: "insufficient", balance: Number(w.balance) || 0 };
+    const upd = {
+      userId: String(userId),
+      balance: next,
+      purchased: (Number(w.purchased) || 0) + (d > 0 ? d : 0),
+      spent: (Number(w.spent) || 0) + (d < 0 ? -d : 0),
+      lastTxAt: Date.now()
+    };
+    await kvPutJson(env, "w_" + userId, upd);
+    const tx = {
+      transaction_id: m.txId || ("TX-" + Date.now() + "-" + Math.floor(Math.random() * 900 + 100)),
+      bot_id: __MARGO_META.bot,
+      template_id: __MARGO_META.template,
+      user_id: String(userId),
+      order_id: m.orderId || "",
+      amount: Math.abs(d),
+      currency: "IRT",
+      payment_method: m.method || "admin",
+      status: d > 0 ? "credit" : "debit",
+      reason: reason || "",
+      created_at: new Date().toISOString(),
+      verified_at: d > 0 && m.method === "receipt" ? new Date().toISOString() : "",
+      verified_by: m.by || ""
+    };
+    await finRecord(env, tx);
+    return { ok: true, wallet: upd, tx: tx };
+  } finally {
+    await kvDel(env, lockKey);
+  }
+}
+
+async function adminApiListUsers(url, request, env) {
+  const q = (url.searchParams.get("q") || "").toLowerCase();
+  const filter = url.searchParams.get("filter") || "all";
+  const page = Math.max(1, parseInt(url.searchParams.get("page") || "1", 10) || 1);
+  const size = Math.min(100, Math.max(5, parseInt(url.searchParams.get("size") || "30", 10) || 30));
+  const idx = await kvGetJson(env, "_user_index", []);
+  const now = Date.now();
+  const recs = [];
+  for (const k of idx) {
+    const r = await kvGetJson(env, k, null);
+    if (r && r.id) recs.push(r);
+  }
+  let out = recs;
+  if (q) {
+    out = out.filter(r => String(r.id).includes(q) || String(r.name || "").toLowerCase().includes(q) || String(r.username || "").toLowerCase().includes(q));
+  }
+  if (filter === "new") out = out.filter(r => now - (r.joinedAt || 0) < 86400000);
+  else if (filter === "active") out = out.filter(r => now - (r.lastActive || 0) < 7 * 86400000);
+  else if (filter === "banned") out = out.filter(r => r.status === "banned");
+  out.sort((a, b) => (b.lastActive || 0) - (a.lastActive || 0));
+  const total = out.length;
+  const start = (page - 1) * size;
+  return Response.json({ ok: true, total: total, page: page, size: size, users: out.slice(start, start + size) });
+}
+
+async function adminApiUserDetail(url, request, env) {
+  const id = String(url.searchParams.get("id") || "");
+  const rec = await adminFindUserRecord(env, id);
+  if (!rec) return Response.json({ ok: false, error: "not_found" }, { status: 404 });
+  const uid = String(rec.id);
+  const storeOrders = (await kvGetJson(env, "store_orders", [])).filter(o => String(o.userId) === uid);
+  const coinOrders = (await kvGetJson(env, "coin_orders", [])).filter(o => String(o.userId) === uid);
+  const tickets = (await kvGetJson(env, "tickets_list", [])).filter(t => String(t.userId) === uid);
+  const finTx = (await kvGetJson(env, "fin_transactions", [])).filter(t => String(t.user_id) === uid);
+  const wallet = await walletGet(env, uid);
+  return Response.json({ ok: true, user: rec, wallet: wallet, storeOrders: storeOrders.slice(0, 20), coinOrders: coinOrders.slice(0, 20), tickets: tickets.slice(0, 20), transactions: finTx.slice(0, 30) });
+}
+
 function matchesAdminId(adminRaw, userId, chatId) {
   const tokens = String(adminRaw || "")
     .split(/[\s,;|]+/)
@@ -694,7 +829,11 @@ async function processNormalizedEvent(event, env, collectOutbox = false, workerO
     banUser: (targetUserId = event.userId) => banUserOnPlatform(env, event.platform, event.chatId, targetUserId, outbox),
     kvGet: (key, fallback = null) => kvGetJson(env, key, fallback),
     kvPut: (key, val, ttl = null) => kvPutJson(env, key, val, ttl),
-    kvDel: (key) => kvDel(env, key)
+    kvDel: (key) => kvDel(env, key),
+    wallet: (uid = event.userId) => walletGet(env, uid),
+    walletAdjust: (uid, delta, reason, meta) => walletAdjust(env, uid, delta, reason, meta),
+    finRecord: (tx) => finRecord(env, tx),
+    userRecord: (uid = event.userId) => adminFindUserRecord(env, uid)
   };
 
   try {
@@ -707,6 +846,11 @@ async function processNormalizedEvent(event, env, collectOutbox = false, workerO
     });
     if (event.platform === "telegram" && event.callbackQueryId && env.TG_TOKEN) {
       await tgCall(env.TG_TOKEN, "answerCallbackQuery", { callback_query_id: event.callbackQueryId }, env);
+    }
+    if (!event.isGroup) {
+      try { await upsertRuntimeUser(env, event); } catch (uErr) {
+        await appendLog(env, "warn", "user_upsert", uErr?.message || String(uErr));
+      }
     }
     await handleBotEvent(botCtx, env);
     return { handled: true, pendingActions: outbox || [] };
@@ -809,7 +953,7 @@ export default {
               ok: true,
               bot: "$safeName",
               template: "$templateId",
-              runtimeVersion: 5,
+              runtimeVersion: 6,
               cleared: true,
               logs: []
             });
@@ -831,10 +975,8 @@ export default {
             ok: true,
             bot: "$safeName",
             template: "$templateId",
-            runtimeVersion: 5,
-            hasTgToken: Boolean(env?.TG_TOKEN),
-            hasRubikaToken: Boolean(env?.RUBIKA_TOKEN),
-            kvQuotaLimited: Date.now() < __margoKvQuotaBlockedUntil,
+            runtimeVersion: 6,
+            cleared: false,
             logs: merged.slice(0, 40)
           });
         }
@@ -858,10 +1000,18 @@ export default {
           const pollRes = await pollRubikaUpdates(env);
           return Response.json(pollRes);
         }
+        if (url.pathname === "/admin/users") {
+          if (!checkAdminApiAuth(request, env)) return Response.json({ ok: false, error: "Unauthorized" }, { status: 403 });
+          return await adminApiListUsers(url, request, env);
+        }
+        if (url.pathname === "/admin/user") {
+          if (!checkAdminApiAuth(request, env)) return Response.json({ ok: false, error: "Unauthorized" }, { status: 403 });
+          return await adminApiUserDetail(url, request, env);
+        }
         return Response.json({
           ok: true,
           studio: "Margo Bot Builder",
-          runtimeVersion: 5,
+          runtimeVersion: 6,
           bot: "$safeName",
           template: "$templateId",
           platform: env?.BOT_PLATFORM || "DUAL",
@@ -897,6 +1047,33 @@ export default {
         }
         const tgResp = await tgCall(env.TG_TOKEN, method, body.payload || {}, env);
         return Response.json(tgResp || { ok: false, description: "Telegram request failed" });
+      }
+
+      if (url.pathname === "/admin/user/block" || url.pathname === "/admin/user/credit" || url.pathname === "/admin/send") {
+        if (!checkAdminApiAuth(request, env)) {
+          return Response.json({ ok: false, error: "Unauthorized" }, { status: 403 });
+        }
+        if (url.pathname === "/admin/user/block") {
+          const rec = await adminFindUserRecord(env, body.id);
+          if (!rec) return Response.json({ ok: false, error: "not_found" }, { status: 404 });
+          rec.status = body.banned === false ? "active" : "banned";
+          const uKey = "u_" + rec.platform + "_" + rec.id;
+          await kvPutJson(env, uKey, rec);
+          await appendLog(env, "warn", "admin_api", "user " + rec.id + " status -> " + rec.status);
+          return Response.json({ ok: true, user: rec });
+        }
+        if (url.pathname === "/admin/user/credit") {
+          const delta = Math.round(Number(body.delta) || 0);
+          const res = await walletAdjust(env, body.id, delta, String(body.reason || ""), { method: "admin", by: String(body.by || "app-admin"), orderId: String(body.orderId || "") });
+          return Response.json(res);
+        }
+        if (url.pathname === "/admin/send") {
+          const rec = await adminFindUserRecord(env, body.id);
+          if (!rec) return Response.json({ ok: false, error: "not_found" }, { status: 404 });
+          const sendRes = await sendToPlatform(env, rec.platform, rec.chatId, String(body.text || ""), [], null);
+          await appendLog(env, "info", "admin_api", "direct message sent to " + rec.id + " via " + rec.platform);
+          return Response.json({ ok: true, platform: rec.platform, chatId: rec.chatId, result: sendRes || null });
+        }
       }
 
       const collectOutbox = url.searchParams.get("bridge") === "1" || request.headers.get("X-Margo-Bridge") === "1";

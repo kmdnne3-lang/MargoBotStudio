@@ -349,7 +349,9 @@ fun AdminUsersAndSubscriptionsSection(
     bots: List<DeployedBotEntity>,
     searchQuery: String,
     initialSubFilter: Boolean = false,
-    onUpdateUser: (userId: String, banned: Boolean, maxBots: Int, maxDaily: Int, roleLabel: String, plan: String, days: Int) -> Unit
+    onUpdateUser: (userId: String, banned: Boolean, maxBots: Int, maxDaily: Int, roleLabel: String, plan: String, days: Int) -> Unit,
+    onSyncRealUsers: () -> Unit = {},
+    isSyncing: Boolean = false
 ) {
     var filterMode by remember(initialSubFilter) { mutableStateOf(if (initialSubFilter) "VIP" else "ALL") }
     var editingUser by remember { mutableStateOf<ManagedUserEntity?>(null) }
@@ -363,6 +365,8 @@ fun AdminUsersAndSubscriptionsSection(
         val fOk = when (filterMode) {
             "BANNED" -> u.isBanned
             "VIP" -> u.subscriptionPlan != "رایگان"
+            "NEW" -> System.currentTimeMillis() - u.joinedAt < 24 * 60 * 60 * 1000L
+            "ACTIVE" -> System.currentTimeMillis() - u.lastActiveAt < 7 * 24 * 60 * 60 * 1000L
             else -> true
         }
         qOk && fOk
@@ -380,10 +384,21 @@ fun AdminUsersAndSubscriptionsSection(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
 
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             FilterChip(selected = filterMode == "ALL", onClick = { filterMode = "ALL" }, label = { Text("همه (${users.size})") })
             FilterChip(selected = filterMode == "VIP", onClick = { filterMode = "VIP" }, label = { Text("اشتراک ویژه/VIP (${users.count { it.subscriptionPlan != "رایگان" }})") })
             FilterChip(selected = filterMode == "BANNED", onClick = { filterMode = "BANNED" }, label = { Text("مسدود (${users.count { it.isBanned }})") })
+            FilterChip(selected = filterMode == "ACTIVE", onClick = { filterMode = "ACTIVE" }, label = { Text("فعال اخیر (${users.count { System.currentTimeMillis() - it.lastActiveAt < 7 * 24 * 60 * 60 * 1000L }})") })
+        }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            FilterChip(selected = filterMode == "NEW", onClick = { filterMode = "NEW" }, label = { Text("کاربران جدید (${users.count { System.currentTimeMillis() - it.joinedAt < 24 * 60 * 60 * 1000L }})") })
+            Button(
+                onClick = onSyncRealUsers,
+                enabled = !isSyncing,
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(if (isSyncing) "در حال همگام‌سازی..." else "همگام‌سازی کاربران واقعی از ربات‌ها 🔄")
+            }
         }
 
         if (filtered.isEmpty()) {

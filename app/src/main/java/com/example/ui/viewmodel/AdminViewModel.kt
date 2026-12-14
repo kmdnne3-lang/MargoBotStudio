@@ -701,6 +701,21 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun syncRealUsersFromBots() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, snackbarMessage = "در حال همگام‌سازی کاربران واقعی از ربات‌ها...") }
+            when (val res = adminRepo.syncRealUsersFromBots()) {
+                is ApiResult.Success -> _uiState.update {
+                    it.copy(
+                        isBusy = false,
+                        snackbarMessage = "همگام‌سازی انجام شد: ${res.data.usersImported} کاربر واقعی از ${res.data.botsScanned} ربات\n" + res.data.details.joinToString(" | ")
+                    )
+                }
+                is ApiResult.Error -> _uiState.update { it.copy(isBusy = false, snackbarMessage = res.message) }
+            }
+        }
+    }
+
     // --- Financials ---
     fun loadFinancialRecords() {
         viewModelScope.launch {
