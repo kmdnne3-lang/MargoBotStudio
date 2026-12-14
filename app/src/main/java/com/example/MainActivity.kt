@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddBox
+import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SmartToy
@@ -67,6 +68,7 @@ object MargoRoutes {
     const val DASHBOARD = "dashboard"
     const val STUDIO = "studio"
     const val MY_BOTS = "my_bots"
+    const val ADMIN = "admin"
     const val SETTINGS = "settings"
     const val DEPLOY = "deploy/{templateId}"
     const val MANAGE_BOT = "manage/{botId}?tab={tab}"
@@ -97,6 +99,8 @@ fun MargoApp(viewModel: MargoViewModel = viewModel()) {
     val context = LocalContext.current
     val credentials by viewModel.credentials.collectAsStateWithLifecycle()
     val deployedBots by viewModel.deployedBots.collectAsStateWithLifecycle()
+    val templateConfigs by viewModel.templateConfigs.collectAsStateWithLifecycle()
+    val systemSettings by viewModel.systemSettings.collectAsStateWithLifecycle()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     var askedNotificationPermission by rememberSaveable { mutableStateOf(false) }
@@ -145,7 +149,8 @@ fun MargoApp(viewModel: MargoViewModel = viewModel()) {
                 listOf(
                     TopNavItem(MargoRoutes.DASHBOARD, "داشبورد", Icons.Rounded.Dashboard, "nav_dashboard"),
                     TopNavItem(MargoRoutes.STUDIO, "ساخت ربات", Icons.Rounded.AddBox, "nav_studio"),
-                    TopNavItem(MargoRoutes.MY_BOTS, "ربات‌های من", Icons.Rounded.SmartToy, "nav_my_bots"),
+                    TopNavItem(MargoRoutes.MY_BOTS, "ربات‌ها", Icons.Rounded.SmartToy, "nav_my_bots"),
+                    TopNavItem(MargoRoutes.ADMIN, "مدیریت", Icons.Rounded.AdminPanelSettings, "nav_admin"),
                     TopNavItem(MargoRoutes.SETTINGS, "تنظیمات", Icons.Rounded.Settings, "nav_settings")
                 )
             }
@@ -236,7 +241,9 @@ fun MargoApp(viewModel: MargoViewModel = viewModel()) {
                                     onSelectTemplate = { tplId ->
                                         viewModel.clearTokenCheck()
                                         navController.navigate(MargoRoutes.deployRoute(tplId))
-                                    }
+                                    },
+                                    templateConfigs = templateConfigs,
+                                    systemSettings = systemSettings
                                 )
                             }
 
@@ -259,6 +266,18 @@ fun MargoApp(viewModel: MargoViewModel = viewModel()) {
                                 )
                             }
 
+                            composable(MargoRoutes.ADMIN) {
+                                com.example.ui.screens.admin.AdminShellScreen(
+                                    darkTheme = credentials.darkTheme,
+                                    onToggleTheme = viewModel::toggleDarkTheme,
+                                    onOpenBotManager = { botId ->
+                                        viewModel.clearTestConsole()
+                                        viewModel.clearTokenCheck()
+                                        navController.navigate(MargoRoutes.manageRoute(botId))
+                                    }
+                                )
+                            }
+
                             composable(MargoRoutes.SETTINGS) {
                                 SettingsScreen(
                                     credentials = credentials,
@@ -276,6 +295,7 @@ fun MargoApp(viewModel: MargoViewModel = viewModel()) {
                                 arguments = listOf(navArgument("templateId") { type = NavType.StringType })
                             ) { entry ->
                                 val templateId = entry.arguments?.getString("templateId") ?: "ai_assistant"
+                                val tplCfg = templateConfigs.firstOrNull { it.templateId == templateId }
                                 BotDeployScreen(
                                     templateId = templateId,
                                     credentials = credentials,
@@ -289,7 +309,9 @@ fun MargoApp(viewModel: MargoViewModel = viewModel()) {
                                         navController.navigate(MargoRoutes.manageRoute(botId)) {
                                             popUpTo(MargoRoutes.STUDIO)
                                         }
-                                    }
+                                    },
+                                    templateConfig = tplCfg,
+                                    systemSettings = systemSettings
                                 )
                             }
 

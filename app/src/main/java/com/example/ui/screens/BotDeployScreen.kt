@@ -77,9 +77,12 @@ fun BotDeployScreen(
     onDeploy: (DeployBotRequest) -> Unit,
     onClearOutcome: () -> Unit,
     onManageBot: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    templateConfig: com.example.data.local.TemplateConfigEntity? = null,
+    systemSettings: com.example.data.local.SystemSettingsEntity? = null
 ) {
     val template = remember(templateId) { BotTemplateCatalog.findById(templateId) }
+    val blockedByAdmin = (systemSettings?.maintenanceMode == true) || (templateConfig != null && (!templateConfig.isEnabled || templateConfig.isArchived))
     var selectedPlatform by remember { mutableStateOf(BotPlatform.RUBIKA) }
     var displayName by remember(templateId) { mutableStateOf(template.titleFa) }
     var workerName by remember(templateId) {
@@ -450,6 +453,7 @@ fun BotDeployScreen(
 
                 item {
                     val canDeploy = cfReady &&
+                        !blockedByAdmin &&
                         !uiState.isDeploying &&
                         (!needsTg || telegramToken.isNotBlank()) &&
                         (!needsRubika || rubikaToken.isNotBlank())

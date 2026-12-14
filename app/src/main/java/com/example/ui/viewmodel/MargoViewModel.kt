@@ -91,9 +91,11 @@ data class MargoUiState(
 )
 
 class MargoViewModel(application: Application) : AndroidViewModel(application) {
+    private val db = MargoDatabase.getInstance(application)
     private val repository = BotRepository(
         credentialsStore = CredentialsStore(application),
-        botDao = MargoDatabase.getInstance(application).deployedBotDao()
+        botDao = db.deployedBotDao(),
+        adminDao = db.adminDao()
     )
 
     val credentials: StateFlow<CloudflareCredentials> = repository.credentialsFlow
@@ -101,6 +103,12 @@ class MargoViewModel(application: Application) : AndroidViewModel(application) {
 
     val deployedBots: StateFlow<List<DeployedBotEntity>> = repository.deployedBotsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val templateConfigs: StateFlow<List<com.example.data.local.TemplateConfigEntity>> = db.adminDao().observeTemplateConfigs()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val systemSettings: StateFlow<com.example.data.local.SystemSettingsEntity?> = db.adminDao().observeSettings()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     private val _uiState = MutableStateFlow(MargoUiState())
     val uiState: StateFlow<MargoUiState> = _uiState.asStateFlow()

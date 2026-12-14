@@ -1,9 +1,12 @@
 package com.example.data.repository
 
+import com.example.data.local.AdminDao
 import com.example.data.local.CloudflareCredentials
 import com.example.data.local.CredentialsStore
 import com.example.data.local.DeployedBotDao
 import com.example.data.local.DeployedBotEntity
+import com.example.data.local.SystemLogEntity
+import com.example.data.local.SystemNotificationEntity
 import com.example.data.network.CloudflareApiClient
 import com.example.data.network.RubikaBotApiClient
 import com.example.data.network.TelegramBotApiClient
@@ -66,7 +69,8 @@ class BotRepository(
     private val botDao: DeployedBotDao,
     val cloudflareApi: CloudflareApiClient = CloudflareApiClient(),
     val telegramApi: TelegramBotApiClient = TelegramBotApiClient(),
-    val rubikaApi: RubikaBotApiClient = RubikaBotApiClient()
+    val rubikaApi: RubikaBotApiClient = RubikaBotApiClient(),
+    private val adminDao: AdminDao? = null
 ) {
     val credentialsFlow: Flow<CloudflareCredentials> = credentialsStore.credentialsFlow
     val deployedBotsFlow: Flow<List<DeployedBotEntity>> = botDao.observeAll()
@@ -173,6 +177,59 @@ class BotRepository(
                 success = false,
                 summaryMessage = "اطلاعات اتصال کلادفلر کامل نیست."
             )
+        }
+
+        // Enforce central admin policies for new deployments
+        if (adminDao != null && request.existingId == null) {
+            val sysSettings = adminDao.getSettings()
+            if (sysSettings?.maintenanceMode == true) {
+                return DeployBotOutcome(
+                    bot = null,
+                    steps = listOf(DeploymentStepResult("بررسی وضعیت سیستم", false, "سیستم در حالت تعمیرات است و ساخت ربات جدید موقتاً متوقف شده است.")),
+                    success = false,
+                    summaryMessage = "حالت تعمیرات فعال است."
+                )
+            }
+            val allBots = deployedBotsFlow.first()
+            if (sysSettings != null && allBots.size >= sysSettings.defaultBotLimit) {
+                return DeployBotOutcome(
+                    bot = null,
+                    steps = listOf(DeploymentStepResult("سقف مجاز ربات‌ها", false, "حداکثر تعداد ربات مجاز (${sysSettings.defaultBotLimit}) پر شده است.")),
+                    success = false,
+                    summaryMessage = "سقف ساخت ربات سیستم تکمیل شده است."
+                )
+            }
+            val tplCfg = adminDao.getTemplateConfig(request.templateId)
+            if (tplCfg != null) {
+                if (tplCfg.isArchived || !tplCfg.isEnabled) {
+                    return DeployBotOutcome(
+                        bot = null,
+                        steps = listOf(DeploymentStepResult("وضعیت قالب", false, "این قالب توسط مدیر غیرفعال یا آرشیو شده است.")),
+                        success = false,
+                        summaryMessage = "قالب انتخاب‌شده غیرفعال است."
+                    )
+                }
+                if (tplCfg.usageLimit > 0 && allBots.count { it.templateId == request.templateId } >= tplCfg.usageLimit) {
+                    return DeployBotOutcome(
+                        bot = null,
+                        steps = listOf(DeploymentStepResult("محدودیت استفاده قالب", false, "ظرفیت ساخت ربات با این قالب (${tplCfg.usageLimit}) تکمیل شده است.")),
+                        success = false,
+                        summaryMessage = "ظرفیت استفاده از این قالب تکمیل شده است."
+                    )
+                }
+            }
+            val ownerId = request.adminChatId.split(",").firstOrNull()?.trim().orEmpty()
+            if (ownerId.isNotBlank()) {
+                val ownerUser = adminDao.getUser(ownerId)
+                if (ownerUser?.isBanned == true) {
+                    return DeployBotOutcome(
+                        bot = null,
+                        steps = listOf(DeploymentStepResult("بررسی دسترسی کاربر", false, "حساب مالک مسدود شده است.")),
+                        success = false,
+                        summaryMessage = "کاربر مالک مسدود است."
+                    )
+                }
+            }
         }
 
         val needsTg = request.platform == BotPlatform.TELEGRAM || request.platform == BotPlatform.DUAL
@@ -464,6 +521,30 @@ class BotRepository(
             isActive = allWebhooksOk
         )
         botDao.upsert(entity)
+        if (adminDao != null) {
+            adminDao.insertNotification(
+                SystemNotificationEntity(
+                    id = "ntf_${UUID.randomUUID().toString().take(8)}",
+                    type = if (request.existingId == null) "BOT_CREATED" else "ADMIN_CHANGE",
+                    title = if (request.existingId == null) "ربات جدید ساخته شد" else "ربات بروزرسانی شد",
+                    message = "ربات «${entity.displayName}» با قالب ${entity.templateId} روی ${entity.workerName} مستقر شد.",
+                    severity = if (allWebhooksOk) "INFO" else "WARN",
+                    relatedId = entity.id
+                )
+            )
+            adminDao.insertLog(
+                SystemLogEntity(
+                    id = "log_${UUID.randomUUID().toString().take(8)}",
+                    category = "BOT",
+                    severity = if (allWebhooksOk) "INFO" else "WARN",
+                    botId = entity.id,
+                    botName = entity.displayName,
+                    source = "deploy_bot",
+                    message = if (allWebhooksOk) "استقرار موفق ربات روی کلادفلر" else "استقرار انجام شد اما ثبت وب‌هوک خطا داشت",
+                    createdAt = System.currentTimeMillis()
+                )
+            )
+        }
 
         return DeployBotOutcome(
             bot = entity,
