@@ -83,6 +83,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.local.AdminAccountEntity
 import com.example.domain.model.AdminSection
+import com.example.ui.screens.admin.templates.TemplateWorkspaceActions
 import com.example.ui.theme.CyanPrimary
 import com.example.ui.theme.ErrorRed
 import com.example.ui.viewmodel.AdminViewModel
@@ -197,17 +198,60 @@ fun AdminShellScreen(
                                         onRangeChange = adminViewModel::setTimeRange,
                                         onSyncLiveTelemetry = adminViewModel::syncLiveTelemetry
                                     )
-                                    AdminSection.TEMPLATES -> AdminTemplatesSection(
-                                        templateConfigs = templateConfigs,
-                                        bots = bots,
-                                        selectedTemplateId = uiState.selectedTemplateId,
-                                        insights = uiState.templateInsights,
-                                        isLoadingInsights = uiState.isLoadingTemplateInsights,
-                                        searchQuery = uiState.globalSearch,
-                                        onOpenWorkspace = adminViewModel::openTemplateDedicatedWorkspace,
-                                        onSaveTemplateConfig = adminViewModel::saveTemplateConfig,
-                                        onManageBotClick = onOpenBotManager
-                                    )
+                                    AdminSection.TEMPLATES -> {
+                                        val workspaceActions = remember(adminViewModel, onOpenBotManager) {
+                                            TemplateWorkspaceActions(
+                                                onBack = { adminViewModel.openTemplateDedicatedWorkspace(null) },
+                                                onReload = { botId -> adminViewModel.reloadCurrentTemplateWorkspace(botId) },
+                                                onSaveTemplateConfig = adminViewModel::saveTemplateConfig,
+                                                onSaveModuleRecord = adminViewModel::saveTemplateModuleRecord,
+                                                onDeleteModuleRecord = adminViewModel::deleteTemplateModuleRecord,
+                                                onApplyExtraConfig = adminViewModel::applyTemplateExtraConfig,
+                                                onUpdateUser = adminViewModel::updateUserGovernance,
+                                                onSendBroadcast = adminViewModel::sendBroadcast,
+                                                onAdjustWorldWarPlayer = adminViewModel::adjustWorldWarPlayer,
+                                                onAdjustQuizScore = adminViewModel::adjustQuizScore,
+                                                onAdjustReferralCount = adminViewModel::adjustReferralCount,
+                                                onClearBotKvKey = adminViewModel::clearBotKvKey,
+                                                onAddStoreProduct = adminViewModel::addStoreProductForTemplate,
+                                                onDeleteStoreProduct = adminViewModel::deleteStoreProductForTemplate,
+                                                onUpdateStoreOrderStatus = adminViewModel::updateStoreOrderStatusForTemplate,
+                                                onInspectMediaReceipt = adminViewModel::inspectMediaReceipt,
+                                                onClearResolvedReceipt = adminViewModel::clearResolvedReceiptUrl,
+                                                onReplySupportTicket = adminViewModel::replySupportTicketForTemplate,
+                                                onSaveAutoReplyRule = adminViewModel::saveAutoReplyRuleForTemplate,
+                                                onSaveAiPlan = adminViewModel::saveAiPlanForTemplate,
+                                                onDeleteAiPlan = adminViewModel::deleteAiPlanForTemplate,
+                                                onApproveOrRejectAiOrder = adminViewModel::approveOrRejectAiOrderForTemplate,
+                                                onGrantAiCredits = adminViewModel::grantAiCreditsForTemplate,
+                                                onDeleteUploadedFile = adminViewModel::deleteUploadedFileForTemplate,
+                                                onRedeployWorkerCode = adminViewModel::redeployWorkerCodeForTemplate,
+                                                onProbeExternalUrl = adminViewModel::probeTemplateExternalUrl,
+                                                onCreateTemplateBackup = adminViewModel::createTemplateBackup,
+                                                onRestoreTemplateBackup = adminViewModel::restoreTemplateBackup,
+                                                onGenerateTemplateReport = adminViewModel::generateTemplateReport,
+                                                onShareExport = adminViewModel::shareExportedText,
+                                                onToggleBotActive = adminViewModel::toggleBotActive,
+                                                onManageBotClick = onOpenBotManager,
+                                                onRangeChange = adminViewModel::setTimeRange,
+                                                chartSeriesProvider = adminViewModel::chartSeries
+                                            )
+                                        }
+                                        AdminTemplatesSection(
+                                            templateConfigs = templateConfigs,
+                                            bots = bots,
+                                            selectedTemplateId = uiState.selectedTemplateId,
+                                            workspace = uiState.templateWorkspace,
+                                            isLoadingWorkspace = uiState.isLoadingTemplateWorkspace,
+                                            isBusy = uiState.isBusy,
+                                            templateReport = uiState.templateReport,
+                                            resolvedReceiptUrl = uiState.resolvedReceiptUrl,
+                                            searchQuery = uiState.globalSearch,
+                                            workspaceActions = workspaceActions,
+                                            onOpenWorkspace = { tid -> adminViewModel.openTemplateDedicatedWorkspace(tid) },
+                                            onSaveTemplateConfig = adminViewModel::saveTemplateConfig
+                                        )
+                                    }
                                     AdminSection.BOTS -> AdminBotsSection(
                                         bots = bots,
                                         logs = logs,

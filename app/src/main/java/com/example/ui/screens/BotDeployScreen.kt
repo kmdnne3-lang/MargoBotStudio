@@ -149,6 +149,35 @@ fun BotDeployScreen(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
+                if (blockedByAdmin) {
+                    item {
+                        Card(
+                            shape = MaterialTheme.shapes.medium,
+                            colors = CardDefaults.cardColors(containerColor = com.example.ui.theme.ErrorRed.copy(alpha = 0.14f)),
+                            border = BorderStroke(1.dp, com.example.ui.theme.ErrorRed)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Rounded.Warning, contentDescription = null, tint = com.example.ui.theme.ErrorRed)
+                                Text(
+                                    text = if (systemSettings?.maintenanceMode == true) {
+                                        "حالت تعمیرات سیستم فعال است؛ استقرار ربات جدید موقتاً متوقف شده است."
+                                    } else {
+                                        "این قالب توسط مدیر سیستم غیرفعال یا آرشیو شده است."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = com.example.ui.theme.ErrorRed
+                                )
+                            }
+                        }
+                    }
+                }
+
                 if (!cfReady) {
                     item {
                         Card(

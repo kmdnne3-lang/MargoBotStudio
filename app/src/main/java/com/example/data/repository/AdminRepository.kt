@@ -56,6 +56,7 @@ class AdminRepository(
     private val botRepository: BotRepository
 ) {
     private val guard = AdminGuard(adminDao)
+    val templateWorkspace = TemplateWorkspaceRepository(adminDao, botRepository, guard)
     val apiRouter = AdminApiRouter(adminDao, botDao, guard)
     private val probeHttp = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS)

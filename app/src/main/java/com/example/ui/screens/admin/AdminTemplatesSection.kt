@@ -46,12 +46,14 @@ import com.example.data.local.DeployedBotEntity
 import com.example.data.local.TemplateConfigEntity
 import com.example.data.templates.BotTemplateCatalog
 import com.example.domain.model.BotCategory
-import com.example.domain.model.TemplateDedicatedInsights
+import com.example.domain.model.GeneratedReport
+import com.example.domain.model.TemplateRegistry
+import com.example.domain.model.TemplateWorkspaceSnapshot
 import com.example.ui.components.templateIconFor
+import com.example.ui.screens.admin.templates.TemplateWorkspaceActions
+import com.example.ui.screens.admin.templates.TemplateWorkspaceShell
 import com.example.ui.theme.AmberSecondary
 import com.example.ui.theme.CyanPrimary
-import com.example.ui.theme.ErrorRed
-import com.example.ui.theme.SuccessGreen
 import com.example.ui.theme.CloudflareOrange
 
 @Composable
@@ -59,32 +61,25 @@ fun AdminTemplatesSection(
     templateConfigs: List<TemplateConfigEntity>,
     bots: List<DeployedBotEntity>,
     selectedTemplateId: String?,
-    insights: TemplateDedicatedInsights?,
-    isLoadingInsights: Boolean,
+    workspace: TemplateWorkspaceSnapshot?,
+    isLoadingWorkspace: Boolean,
+    isBusy: Boolean,
+    templateReport: GeneratedReport?,
+    resolvedReceiptUrl: String?,
     searchQuery: String,
+    workspaceActions: TemplateWorkspaceActions,
     onOpenWorkspace: (String?) -> Unit,
-    onSaveTemplateConfig: (TemplateConfigEntity) -> Unit,
-    onManageBotClick: (String) -> Unit
+    onSaveTemplateConfig: (TemplateConfigEntity) -> Unit
 ) {
     if (selectedTemplateId != null) {
-        val tpl = BotTemplateCatalog.findById(selectedTemplateId)
-        val cfg = templateConfigs.firstOrNull { it.templateId == selectedTemplateId }
-            ?: TemplateConfigEntity(
-                templateId = tpl.id,
-                customTitle = tpl.titleFa,
-                customDescription = tpl.descriptionFa,
-                categoryName = tpl.category.name,
-                iconKey = tpl.id
-            )
-        TemplateDedicatedWorkspace(
+        TemplateWorkspaceShell(
             templateId = selectedTemplateId,
-            config = cfg,
-            bots = bots.filter { it.templateId == selectedTemplateId },
-            insights = insights,
-            isLoading = isLoadingInsights,
-            onBack = { onOpenWorkspace(null) },
-            onSaveConfig = onSaveTemplateConfig,
-            onManageBotClick = onManageBotClick
+            snapshot = workspace,
+            isLoading = isLoadingWorkspace,
+            isBusy = isBusy,
+            report = templateReport,
+            resolvedReceiptUrl = resolvedReceiptUrl,
+            actions = workspaceActions
         )
         return
     }
@@ -149,10 +144,11 @@ fun AdminTemplatesSection(
                                 modifier = Modifier.padding(8.dp).size(22.dp)
                             )
                         }
+                        val spec = TemplateRegistry.specFor(tpl.id)
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(cfg.customTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text("Template ${spec.number.toString().padStart(2, '0')} • ${cfg.customTitle}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                             Text(
-                                "${tpl.id} • نسخه ${cfg.version} • ${runCatching { BotCategory.valueOf(cfg.categoryName).labelFa }.getOrDefault(tpl.category.labelFa)}",
+                                "${spec.managerTitleEn} • نسخه ${cfg.version} • ${runCatching { BotCategory.valueOf(cfg.categoryName).labelFa }.getOrDefault(tpl.category.labelFa)}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = CyanPrimary
                             )
@@ -232,132 +228,6 @@ fun AdminTemplatesSection(
     }
 }
 
-@Composable
-private fun TemplateDedicatedWorkspace(
-    templateId: String,
-    config: TemplateConfigEntity,
-    bots: List<DeployedBotEntity>,
-    insights: TemplateDedicatedInsights?,
-    isLoading: Boolean,
-    onBack: () -> Unit,
-    onSaveConfig: (TemplateConfigEntity) -> Unit,
-    onManageBotClick: (String) -> Unit
-) {
-    val specificFocus = remember(templateId) { dedicatedCapabilitiesForTemplate(templateId) }
-    var quickNote by remember(config.templateId) { mutableStateOf(config.customDefaultsJson) }
-
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = onBack, shape = RoundedCornerShape(10.dp)) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "بازگشت")
-                Spacer(Modifier.size(4.dp))
-                Text("بازگشت به لیست")
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text("مدیریت اختصاصی: ${config.customTitle}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Text("شناسه مستقل: $templateId | نسخه ${config.version}", style = MaterialTheme.typography.labelSmall, color = CyanPrimary)
-            }
-        }
-
-        if (isLoading) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-                CircularProgressIndicator(modifier = Modifier.padding(16.dp))
-            }
-        } else if (insights != null) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                StatBadge("کل ربات‌ها: ${insights.botsCount}")
-                StatBadge("فعال: ${insights.activeBotsCount}")
-                StatBadge("کاربران: ${insights.usersCount}")
-                StatBadge("خطاها: ${insights.relatedErrorsCount}")
-            }
-
-            if (insights.customHighlights.isNotEmpty()) {
-                Card(
-                    shape = MaterialTheme.shapes.medium,
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.4f))
-                ) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("داده‌های زنده استخراج‌شده از KV ربات‌های این قالب:", style = MaterialTheme.typography.labelLarge, color = SuccessGreen)
-                        insights.customHighlights.forEach { (bName, summary) ->
-                            Text("• $bName: $summary", style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
-                }
-            }
-        }
-
-        // Dedicated template module capabilities card
-        Card(
-            shape = MaterialTheme.shapes.medium,
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            border = BorderStroke(1.dp, CyanPrimary.copy(alpha = 0.4f))
-        ) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("بخش‌های عملیاتی اختصاصی این قالب", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                specificFocus.forEach { bullet ->
-                    Text("• $bullet", style = MaterialTheme.typography.bodySmall)
-                }
-            }
-        }
-
-        // Independent defaults editor (JSON)
-        Card(
-            shape = MaterialTheme.shapes.medium,
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-        ) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("تنظیمات پیش‌فرض مستقل قالب (JSON)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                OutlinedTextField(
-                    value = quickNote,
-                    onValueChange = { quickNote = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    minLines = 3,
-                    maxLines = 6,
-                    label = { Text("پیکربندی پیش‌فرض") }
-                )
-                Button(
-                    onClick = { onSaveConfig(config.copy(customDefaultsJson = quickNote)) },
-                    shape = RoundedCornerShape(10.dp)
-                ) {
-                    Text("ذخیره تنظیمات مستقل قالب")
-                }
-            }
-        }
-
-        // Bots built with this template
-        Text("ربات‌های ساخته‌شده با این قالب (${bots.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-        if (bots.isEmpty()) {
-            Text("هنوز رباتی با این قالب ساخته نشده است.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        } else {
-            bots.forEach { b ->
-                Card(
-                    shape = MaterialTheme.shapes.small,
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
-                            Icon(Icons.Rounded.SmartToy, contentDescription = null, tint = if (b.isActive) SuccessGreen else ErrorRed)
-                            Column {
-                                Text(b.displayName, style = MaterialTheme.typography.labelLarge)
-                                Text("${b.workerName} • ${b.platform.labelFa}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
-                        FilledTonalButton(onClick = { onManageBotClick(b.id) }) {
-                            Text("مدیریت ربات")
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
 
 @Composable
 private fun TemplateEditDialog(
@@ -430,65 +300,3 @@ private fun StatBadge(text: String) {
     }
 }
 
-private fun dedicatedCapabilitiesForTemplate(templateId: String): List<String> = when (templateId) {
-    "force_join_referral" -> listOf(
-        "مدیریت کانال‌های اجباری، لینک عضویت و بررسی دسترسی ربات",
-        "مشاهده کاربران عضو، زیرمجموعه‌ها، امتیازات و نرخ تبدیل دعوت"
-    )
-    "world_war" -> listOf(
-        "مدیریت فصل‌های جنگ جهانی، کشورها، سکه اولیه و زمان کول‌داون حملات",
-        "نظارت بر اقتصاد بازی (سکه، نفت، فولاد)، ائتلاف‌ها و جدول قدرت جهانی"
-    )
-    "custom_worker" -> listOf(
-        "مدیریت محدودیت مصرف منابع، رپ خودکار ایمن [10068] و خطاهای جاوااسکریپت",
-        "جداسازی اجرای کد و بررسی سلامت اندپوینت‌های اختصاصی"
-    )
-    "media_info" -> listOf(
-        "مدیریت سرویس استخراج یوتیوب (ANDROID_VR) و API پردازش اختصاصی",
-        "آمار درخواست‌های دانلود ویدیو MP4، صوت و خطاهای سرویس"
-    )
-    "channel_broadcaster" -> listOf(
-        "مدیریت قوانین پاسخ‌گوی خودکار کلمات کلیدی و کانال مقصد",
-        "گزارش ارسال همگانی، آمار کاربران عضو و جلوگیری از اسپم"
-    )
-    "entertainment_quiz" -> listOf(
-        "مدیریت سوالات مسابقه ۴ گزینه‌ای، مجموعه فال حافظ و امتیازات",
-        "پایش شرکت‌کنندگان، جدول رتبه‌بندی و تاریخچه برندگان"
-    )
-    "file_uploader" -> listOf(
-        "مدیریت فایل‌های آپلودشده، لینک مستقیم HTTPS و شمارنده دانلود",
-        "کنترل حجم، نوع فایل و مجوز آپلود عمومی یا ادمین"
-    )
-    "temp_mail" -> listOf(
-        "پایش وضعیت سرویس‌های ایمیل موقت (GuerrillaMail / Maildrop / Mail.tm)",
-        "تنظیم زمان اعتبار صندوق ورودی (۲۴ ساعت) و حفاظت از حریم خصوصی"
-    )
-    "music_finder" -> listOf(
-        "مدیریت سرویس جستجوی همزمان Deezer و Apple Music",
-        "آمار جستجوهای محبوب، پیش‌نمایش‌های صوتی و خطاهای احتمالی"
-    )
-    "ai_assistant" -> listOf(
-        "مدیریت ارائه‌دهندگان Gemini / OpenAI / Cloudflare AI با کلید رمزنگاری‌شده",
-        "مدیریت پلن‌های اشتراک VIP، سهمیه رایگان، اعتبار کاربران و گزارش مصرف"
-    )
-    "anon_chat" -> listOf(
-        "نظارت بر صف انتظار چت ناشناس، تعداد کاربران و آمار اتصال‌ها بدون نقض حریم خصوصی",
-        "مدیریت گزارش تخلفات و قطع مکالمه فوری"
-    )
-    "group_guard" -> listOf(
-        "مدیریت گروه‌ها، کلمات ممنوعه، قفل لینک و حساسیت ضدرگبار (Anti-Flood)",
-        "گزارش اخطارهای سه‌مرحله‌ای و اخراج خودکار متخلفان"
-    )
-    "store_panel" -> listOf(
-        "مدیریت کاتالوگ محصولات، سبد خرید، سفارش‌ها و بررسی دستی رسید پرداخت",
-        "گزارش فروش روزانه/ماهانه و تاریخچه مشتریان"
-    )
-    "support_ticket" -> listOf(
-        "مدیریت تیکت‌های باز، پاسخ‌داده‌شده و بسته‌شده با کد رهگیری",
-        "پایش عملکرد پاسخگویی و ارجاع مستقیم به ادمین"
-    )
-    else -> listOf(
-        "مدیریت نرخ ارز، طلا (PAXG) و رمزارزها (BTC, ETH, TON) و اتصال JSON API اختصاصی",
-        "پایش وضعیت بروزرسانی قیمت‌ها و ماشین‌حساب تبدیل (/calc)"
-    )
-}

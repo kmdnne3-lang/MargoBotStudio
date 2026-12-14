@@ -22,9 +22,12 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         PlatformConfigEntity::class,
         ExternalApiEntity::class,
         BackupSnapshotEntity::class,
-        MetricSnapshotEntity::class
+        MetricSnapshotEntity::class,
+        TemplateModuleRecordEntity::class,
+        TemplateChangeHistoryEntity::class,
+        TemplateBackupEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class MargoDatabase : RoomDatabase() {
@@ -224,6 +227,52 @@ abstract class MargoDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS template_module_records (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        templateId TEXT NOT NULL,
+                        namespacePrefix TEXT NOT NULL,
+                        botId TEXT NOT NULL,
+                        recordType TEXT NOT NULL,
+                        title TEXT NOT NULL,
+                        subtitle TEXT NOT NULL,
+                        payloadJson TEXT NOT NULL,
+                        isEnabled INTEGER NOT NULL,
+                        sortOrder INTEGER NOT NULL,
+                        createdAt INTEGER NOT NULL,
+                        updatedAt INTEGER NOT NULL
+                    )
+                """.trimIndent())
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS template_change_history (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        templateId TEXT NOT NULL,
+                        botId TEXT NOT NULL,
+                        adminId TEXT NOT NULL,
+                        adminName TEXT NOT NULL,
+                        fieldName TEXT NOT NULL,
+                        oldValue TEXT NOT NULL,
+                        newValue TEXT NOT NULL,
+                        changedAt INTEGER NOT NULL
+                    )
+                """.trimIndent())
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS template_backups (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        templateId TEXT NOT NULL,
+                        namespacePrefix TEXT NOT NULL,
+                        versionLabel TEXT NOT NULL,
+                        recordCount INTEGER NOT NULL,
+                        payloadJson TEXT NOT NULL,
+                        createdBy TEXT NOT NULL,
+                        createdAt INTEGER NOT NULL
+                    )
+                """.trimIndent())
+            }
+        }
+
         @Volatile
         private var instance: MargoDatabase? = null
 
@@ -234,7 +283,7 @@ abstract class MargoDatabase : RoomDatabase() {
                     MargoDatabase::class.java,
                     "margo_bot_studio.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = false)
                     .build()
                     .also { instance = it }

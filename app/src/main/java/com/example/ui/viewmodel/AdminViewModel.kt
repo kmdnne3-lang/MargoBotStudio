@@ -29,14 +29,18 @@ import com.example.domain.model.AdminMutationContext
 import com.example.domain.model.AdminRole
 import com.example.domain.model.AdminSection
 import com.example.domain.model.ApiResult
+import com.example.domain.model.BotAiPlan
 import com.example.domain.model.BotPlatform
+import com.example.domain.model.BotStoreProduct
 import com.example.domain.model.DatabaseHealthReport
 import com.example.domain.model.FinancialRecord
 import com.example.domain.model.GeneratedReport
 import com.example.domain.model.ReportType
 import com.example.domain.model.TemplateDedicatedInsights
+import com.example.domain.model.TemplateWorkspaceSnapshot
 import com.example.domain.model.TimeRangeFilter
 import kotlinx.coroutines.flow.MutableStateFlow
+import java.util.UUID
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -57,8 +61,13 @@ data class AdminUiState(
     val isSyncingTelemetry: Boolean = false,
     val dashboardStats: AdminDashboardStats = AdminDashboardStats(),
     val selectedTemplateId: String? = null,
+    val selectedTemplateBotId: String? = null,
     val templateInsights: TemplateDedicatedInsights? = null,
     val isLoadingTemplateInsights: Boolean = false,
+    val templateWorkspace: TemplateWorkspaceSnapshot? = null,
+    val isLoadingTemplateWorkspace: Boolean = false,
+    val templateReport: GeneratedReport? = null,
+    val resolvedReceiptUrl: String? = null,
     val financialRecords: List<FinancialRecord> = emptyList(),
     val isLoadingFinancials: Boolean = false,
     val selectedReportType: ReportType = ReportType.DAILY,
@@ -280,15 +289,36 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
     fun chartSeries(range: TimeRangeFilter) = adminRepo.buildChartSeries(snapshots.value, range)
 
     // --- Template Management ---
-    fun openTemplateDedicatedWorkspace(templateId: String?) {
-        _uiState.update { it.copy(selectedTemplateId = templateId, templateInsights = null) }
+    fun openTemplateDedicatedWorkspace(templateId: String?, targetBotId: String? = null) {
+        _uiState.update {
+            it.copy(
+                selectedTemplateId = templateId,
+                selectedTemplateBotId = targetBotId,
+                templateInsights = null,
+                templateWorkspace = null,
+                templateReport = null
+            )
+        }
         if (templateId != null) {
             viewModelScope.launch {
-                _uiState.update { it.copy(isLoadingTemplateInsights = true) }
+                _uiState.update { it.copy(isLoadingTemplateInsights = true, isLoadingTemplateWorkspace = true) }
                 val insights = adminRepo.loadTemplateDedicatedInsights(templateId, deployedBots.value)
-                _uiState.update { it.copy(isLoadingTemplateInsights = false, templateInsights = insights) }
+                val ws = adminRepo.templateWorkspace.loadWorkspace(templateId, deployedBots.value, targetBotId)
+                _uiState.update {
+                    it.copy(
+                        isLoadingTemplateInsights = false,
+                        isLoadingTemplateWorkspace = false,
+                        templateInsights = insights,
+                        templateWorkspace = ws
+                    )
+                }
             }
         }
+    }
+
+    fun reloadCurrentTemplateWorkspace(targetBotId: String? = _uiState.value.selectedTemplateBotId) {
+        val tid = _uiState.value.selectedTemplateId ?: return
+        openTemplateDedicatedWorkspace(tid, targetBotId)
     }
 
     fun saveTemplateConfig(config: TemplateConfigEntity) {
@@ -297,10 +327,318 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
             when (val res = adminRepo.saveTemplateConfig(ctx, config)) {
                 is ApiResult.Success -> {
                     refreshStatsOnly()
+                    reloadCurrentTemplateWorkspace()
                     _uiState.update { it.copy(snackbarMessage = "تنظیمات قالب «${config.customTitle}» ذخیره شد") }
                 }
                 is ApiResult.Error -> _uiState.update { it.copy(snackbarMessage = res.message) }
             }
+        }
+    }
+
+    fun saveTemplateModuleRecord(
+        templateId: String,
+        botId: String,
+        existingId: String?,
+        recordType: String,
+        title: String,
+        subtitle: String,
+        payloadJson: String,
+        isEnabled: Boolean = true
+    ) {
+        viewModelScope.launch {
+            val ctx = mutationCtx() ?: return@launch
+            when (val res = adminRepo.templateWorkspace.saveModuleRecord(ctx, templateId, botId, existingId, recordType, title, subtitle, payloadJson, isEnabled)) {
+                is ApiResult.Success -> {
+                    reloadCurrentTemplateWorkspace()
+                    _uiState.update { it.copy(snackbarMessage = "رکورد «$title» در فضای مستقل قالب ذخیره شد") }
+                }
+                is ApiResult.Error -> _uiState.update { it.copy(snackbarMessage = res.message) }
+            }
+        }
+    }
+
+    fun deleteTemplateModuleRecord(templateId: String, recordId: String) {
+        viewModelScope.launch {
+            val ctx = mutationCtx() ?: return@launch
+            when (val res = adminRepo.templateWorkspace.deleteModuleRecord(ctx, templateId, recordId)) {
+                is ApiResult.Success -> {
+                    reloadCurrentTemplateWorkspace()
+                    _uiState.update { it.copy(snackbarMessage = "رکورد حذف شد") }
+                }
+                is ApiResult.Error -> _uiState.update { it.copy(snackbarMessage = res.message) }
+            }
+        }
+    }
+
+    fun applyTemplateExtraConfig(templateId: String, targetBotId: String?, updates: Map<String, String>) {
+        viewModelScope.launch {
+            val ctx = mutationCtx() ?: return@launch
+            _uiState.update { it.copy(isBusy = true) }
+            when (val res = adminRepo.templateWorkspace.applyExtraConfigToTemplateBots(ctx, templateId, targetBotId, deployedBots.value, updates)) {
+                is ApiResult.Success -> {
+                    _uiState.update { it.copy(isBusy = false, snackbarMessage = res.data) }
+                    reloadCurrentTemplateWorkspace()
+                }
+                is ApiResult.Error -> _uiState.update { it.copy(isBusy = false, snackbarMessage = res.message) }
+            }
+        }
+    }
+
+    fun adjustWorldWarPlayer(bot: DeployedBotEntity, userId: String, coinsDelta: Long, oilDelta: Long, steelDelta: Long, ban: Boolean) {
+        viewModelScope.launch {
+            val ctx = mutationCtx() ?: return@launch
+            _uiState.update { it.copy(isBusy = true) }
+            when (val res = adminRepo.templateWorkspace.adjustWorldWarPlayerInKv(ctx, bot, userId, coinsDelta, oilDelta, steelDelta, ban)) {
+                is ApiResult.Success -> {
+                    _uiState.update { it.copy(isBusy = false, snackbarMessage = res.data) }
+                    reloadCurrentTemplateWorkspace()
+                }
+                is ApiResult.Error -> _uiState.update { it.copy(isBusy = false, snackbarMessage = res.message) }
+            }
+        }
+    }
+
+    fun adjustQuizScore(bot: DeployedBotEntity, userId: String, delta: Int, reason: String) {
+        viewModelScope.launch {
+            val ctx = mutationCtx() ?: return@launch
+            when (val res = adminRepo.templateWorkspace.adjustQuizScoreInKv(ctx, bot, userId, delta, reason)) {
+                is ApiResult.Success -> {
+                    _uiState.update { it.copy(snackbarMessage = res.data) }
+                    reloadCurrentTemplateWorkspace()
+                }
+                is ApiResult.Error -> _uiState.update { it.copy(snackbarMessage = res.message) }
+            }
+        }
+    }
+
+    fun adjustReferralCount(bot: DeployedBotEntity, referrerId: String, delta: Int, reason: String) {
+        viewModelScope.launch {
+            val ctx = mutationCtx() ?: return@launch
+            when (val res = adminRepo.templateWorkspace.adjustReferralPointsInKv(ctx, bot, referrerId, delta, reason)) {
+                is ApiResult.Success -> {
+                    _uiState.update { it.copy(snackbarMessage = res.data) }
+                    reloadCurrentTemplateWorkspace()
+                }
+                is ApiResult.Error -> _uiState.update { it.copy(snackbarMessage = res.message) }
+            }
+        }
+    }
+
+    fun clearBotKvKey(templateId: String, bot: DeployedBotEntity, kvKey: String) {
+        viewModelScope.launch {
+            val ctx = mutationCtx() ?: return@launch
+            when (val res = adminRepo.templateWorkspace.clearKvKeySafely(ctx, templateId, bot, kvKey)) {
+                is ApiResult.Success -> {
+                    _uiState.update { it.copy(snackbarMessage = res.data) }
+                    reloadCurrentTemplateWorkspace()
+                }
+                is ApiResult.Error -> _uiState.update { it.copy(snackbarMessage = res.message) }
+            }
+        }
+    }
+
+    fun addStoreProductForTemplate(bot: DeployedBotEntity, name: String, price: String, desc: String) {
+        viewModelScope.launch {
+            if (bot.kvNamespaceId.isBlank()) {
+                _uiState.update { it.copy(snackbarMessage = "دیتابیس KV متصل نیست") }
+                return@launch
+            }
+            _uiState.update { it.copy(isBusy = true) }
+            val existing = (botRepository.loadStoreProducts(bot.kvNamespaceId) as? ApiResult.Success)?.data.orEmpty()
+            val next = existing + BotStoreProduct("p_${UUID.randomUUID().toString().take(6)}", name.trim(), price.trim(), desc.trim())
+            when (val res = botRepository.saveStoreProducts(bot.kvNamespaceId, next)) {
+                is ApiResult.Success -> {
+                    _uiState.update { it.copy(isBusy = false, snackbarMessage = "محصول «$name» در KV فروشگاه ثبت شد") }
+                    reloadCurrentTemplateWorkspace()
+                }
+                is ApiResult.Error -> _uiState.update { it.copy(isBusy = false, snackbarMessage = res.message) }
+            }
+        }
+    }
+
+    fun deleteStoreProductForTemplate(bot: DeployedBotEntity, productId: String) {
+        viewModelScope.launch {
+            if (bot.kvNamespaceId.isBlank()) return@launch
+            val existing = (botRepository.loadStoreProducts(bot.kvNamespaceId) as? ApiResult.Success)?.data.orEmpty()
+            when (val res = botRepository.saveStoreProducts(bot.kvNamespaceId, existing.filterNot { it.id == productId })) {
+                is ApiResult.Success -> {
+                    _uiState.update { it.copy(snackbarMessage = "محصول حذف شد") }
+                    reloadCurrentTemplateWorkspace()
+                }
+                is ApiResult.Error -> _uiState.update { it.copy(snackbarMessage = res.message) }
+            }
+        }
+    }
+
+    fun updateStoreOrderStatusForTemplate(bot: DeployedBotEntity, orderId: String, nextStatus: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true) }
+            when (val res = botRepository.updateStoreOrderStatus(bot, orderId, nextStatus)) {
+                is ApiResult.Success -> {
+                    _uiState.update { it.copy(isBusy = false, snackbarMessage = res.data) }
+                    reloadCurrentTemplateWorkspace()
+                }
+                is ApiResult.Error -> _uiState.update { it.copy(isBusy = false, snackbarMessage = res.message) }
+            }
+        }
+    }
+
+    fun inspectMediaReceipt(bot: DeployedBotEntity, platform: String, fileId: String) {
+        viewModelScope.launch {
+            when (val res = botRepository.resolveMediaFileUrl(bot, platform, fileId)) {
+                is ApiResult.Success -> _uiState.update { it.copy(resolvedReceiptUrl = res.data) }
+                is ApiResult.Error -> _uiState.update { it.copy(snackbarMessage = res.message) }
+            }
+        }
+    }
+
+    fun clearResolvedReceiptUrl() = _uiState.update { it.copy(resolvedReceiptUrl = null) }
+
+    fun replySupportTicketForTemplate(bot: DeployedBotEntity, ticketId: String, reply: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true) }
+            when (val res = botRepository.replySupportTicket(bot, ticketId, reply)) {
+                is ApiResult.Success -> {
+                    _uiState.update { it.copy(isBusy = false, snackbarMessage = res.data) }
+                    reloadCurrentTemplateWorkspace()
+                }
+                is ApiResult.Error -> _uiState.update { it.copy(isBusy = false, snackbarMessage = res.message) }
+            }
+        }
+    }
+
+    fun saveAutoReplyRuleForTemplate(bot: DeployedBotEntity, keyword: String, replyText: String, remove: Boolean = false) {
+        viewModelScope.launch {
+            if (bot.kvNamespaceId.isBlank()) return@launch
+            val cur = (botRepository.loadAutoRules(bot.kvNamespaceId) as? ApiResult.Success)?.data?.toMutableMap() ?: mutableMapOf()
+            if (remove) cur.remove(keyword) else cur[keyword.trim()] = replyText.trim()
+            when (val res = botRepository.saveAutoRules(bot.kvNamespaceId, cur)) {
+                is ApiResult.Success -> {
+                    _uiState.update { it.copy(snackbarMessage = if (remove) "قانون حذف شد" else "قانون پاسخ خودکار ثبت شد") }
+                    reloadCurrentTemplateWorkspace()
+                }
+                is ApiResult.Error -> _uiState.update { it.copy(snackbarMessage = res.message) }
+            }
+        }
+    }
+
+    fun saveAiPlanForTemplate(bot: DeployedBotEntity, name: String, price: String, credits: Int, days: Int, unlimited: Boolean) {
+        viewModelScope.launch {
+            if (bot.kvNamespaceId.isBlank()) return@launch
+            val cur = (botRepository.loadAiPlans(bot.kvNamespaceId) as? ApiResult.Success)?.data.orEmpty()
+            val next = cur + BotAiPlan("vip_${UUID.randomUUID().toString().take(5)}", name.trim(), price.trim(), credits, days, unlimited)
+            when (val res = botRepository.saveAiPlans(bot.kvNamespaceId, next)) {
+                is ApiResult.Success -> {
+                    _uiState.update { it.copy(snackbarMessage = "پلن VIP «$name» در KV ثبت شد") }
+                    reloadCurrentTemplateWorkspace()
+                }
+                is ApiResult.Error -> _uiState.update { it.copy(snackbarMessage = res.message) }
+            }
+        }
+    }
+
+    fun deleteAiPlanForTemplate(bot: DeployedBotEntity, planId: String) {
+        viewModelScope.launch {
+            if (bot.kvNamespaceId.isBlank()) return@launch
+            val cur = (botRepository.loadAiPlans(bot.kvNamespaceId) as? ApiResult.Success)?.data.orEmpty()
+            when (val res = botRepository.saveAiPlans(bot.kvNamespaceId, cur.filterNot { it.id == planId })) {
+                is ApiResult.Success -> {
+                    _uiState.update { it.copy(snackbarMessage = "پلن حذف شد") }
+                    reloadCurrentTemplateWorkspace()
+                }
+                is ApiResult.Error -> _uiState.update { it.copy(snackbarMessage = res.message) }
+            }
+        }
+    }
+
+    fun approveOrRejectAiOrderForTemplate(bot: DeployedBotEntity, orderId: String, approve: Boolean) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true) }
+            when (val res = botRepository.approveOrRejectAiOrder(bot, orderId, approve)) {
+                is ApiResult.Success -> {
+                    _uiState.update { it.copy(isBusy = false, snackbarMessage = res.data) }
+                    reloadCurrentTemplateWorkspace()
+                }
+                is ApiResult.Error -> _uiState.update { it.copy(isBusy = false, snackbarMessage = res.message) }
+            }
+        }
+    }
+
+    fun grantAiCreditsForTemplate(bot: DeployedBotEntity, userId: String, credits: Int, days: Int, unlimited: Boolean) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true) }
+            when (val res = botRepository.grantManualAiCredits(bot, userId.trim(), userId.trim(), bot.platformName.lowercase(), credits, days, unlimited)) {
+                is ApiResult.Success -> {
+                    _uiState.update { it.copy(isBusy = false, snackbarMessage = res.data) }
+                    reloadCurrentTemplateWorkspace()
+                }
+                is ApiResult.Error -> _uiState.update { it.copy(isBusy = false, snackbarMessage = res.message) }
+            }
+        }
+    }
+
+    fun deleteUploadedFileForTemplate(bot: DeployedBotEntity, code: String) {
+        viewModelScope.launch {
+            if (bot.kvNamespaceId.isBlank()) return@launch
+            when (val res = botRepository.deleteUploadedFile(bot.kvNamespaceId, code)) {
+                is ApiResult.Success -> {
+                    _uiState.update { it.copy(snackbarMessage = "فایل $code حذف شد") }
+                    reloadCurrentTemplateWorkspace()
+                }
+                is ApiResult.Error -> _uiState.update { it.copy(snackbarMessage = res.message) }
+            }
+        }
+    }
+
+    fun redeployWorkerCodeForTemplate(bot: DeployedBotEntity, newScript: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true) }
+            val out = botRepository.updateBotScriptAndRedeploy(bot, newScript)
+            _uiState.update { it.copy(isBusy = false, snackbarMessage = out.summaryMessage) }
+            reloadCurrentTemplateWorkspace()
+        }
+    }
+
+    fun probeTemplateExternalUrl(url: String) {
+        viewModelScope.launch {
+            when (val res = adminRepo.templateWorkspace.probeUrlHealth(url)) {
+                is ApiResult.Success -> _uiState.update { it.copy(snackbarMessage = "سرویس سالم است: HTTP ${res.data.first} (${res.data.second}ms)") }
+                is ApiResult.Error -> _uiState.update { it.copy(snackbarMessage = "خطا در تست سرویس: ${res.message}") }
+            }
+        }
+    }
+
+    fun createTemplateBackup(templateId: String, versionLabel: String) {
+        viewModelScope.launch {
+            val ctx = mutationCtx() ?: return@launch
+            when (val res = adminRepo.templateWorkspace.createTemplateBackup(ctx, templateId, versionLabel)) {
+                is ApiResult.Success -> {
+                    _uiState.update { it.copy(snackbarMessage = "نسخه پشتیبان ${res.data.versionLabel} ذخیره شد") }
+                    reloadCurrentTemplateWorkspace()
+                }
+                is ApiResult.Error -> _uiState.update { it.copy(snackbarMessage = res.message) }
+            }
+        }
+    }
+
+    fun restoreTemplateBackup(templateId: String, backupId: String) {
+        viewModelScope.launch {
+            val ctx = mutationCtx() ?: return@launch
+            when (val res = adminRepo.templateWorkspace.restoreTemplateBackup(ctx, templateId, backupId)) {
+                is ApiResult.Success -> {
+                    _uiState.update { it.copy(snackbarMessage = res.data) }
+                    reloadCurrentTemplateWorkspace()
+                }
+                is ApiResult.Error -> _uiState.update { it.copy(snackbarMessage = res.message) }
+            }
+        }
+    }
+
+    fun generateTemplateReport(type: ReportType) {
+        val ws = _uiState.value.templateWorkspace ?: return
+        viewModelScope.launch {
+            val rep = adminRepo.templateWorkspace.generateTemplateReport(ws.spec.templateId, type, ws)
+            _uiState.update { it.copy(templateReport = rep) }
         }
     }
 

@@ -140,9 +140,34 @@ class AdminApiRouter(
             }
 
             cleanPath.startsWith("/api/admin/templates/") -> {
-                val tplId = LogSanitizer.sanitizeUserInput(cleanPath.removePrefix("/api/admin/templates/"), 64)
+                val tail = cleanPath.removePrefix("/api/admin/templates/")
+                val parts = tail.split("/")
+                val tplId = LogSanitizer.sanitizeUserInput(parts.firstOrNull().orEmpty(), 64)
+                val sub = parts.getOrNull(1).orEmpty()
                 val existing = adminDao.getTemplateConfig(tplId)
                     ?: return 404 to errorJson(404, "قالب یافت نشد.")
+                if (sub == "records") {
+                    if (upperMethod == "GET") {
+                        val arr = JSONArray()
+                        adminDao.getTemplateRecords(tplId).forEach { r ->
+                            arr.put(JSONObject().put("id", r.id).put("type", r.recordType).put("title", r.title).put("enabled", r.isEnabled))
+                        }
+                        return 200 to okJson(JSONObject().put("records", arr))
+                    } else {
+                        val rec = com.example.data.local.TemplateModuleRecordEntity(
+                            id = reqBody.optString("id").ifBlank { "tr_${java.util.UUID.randomUUID().toString().take(8)}" },
+                            templateId = tplId,
+                            namespacePrefix = com.example.domain.model.TemplateRegistry.specFor(tplId).namespacePrefix,
+                            botId = reqBody.optString("botId"),
+                            recordType = LogSanitizer.sanitizeUserInput(reqBody.optString("recordType", "ITEM"), 32),
+                            title = LogSanitizer.sanitizeUserInput(reqBody.optString("title"), 120),
+                            subtitle = LogSanitizer.sanitizeUserInput(reqBody.optString("subtitle"), 240),
+                            payloadJson = reqBody.optString("payloadJson", "{}")
+                        )
+                        adminDao.upsertTemplateRecord(rec)
+                        return 200 to okJson(JSONObject().put("saved", rec.id))
+                    }
+                }
                 if (upperMethod == "GET") {
                     200 to okJson(
                         JSONObject()

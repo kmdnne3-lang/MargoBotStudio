@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AdminPanelSettings
@@ -161,7 +162,10 @@ fun AdminManagersSection(
             onDismissRequest = { showCreate = false; editingAdmin = null },
             title = { Text(if (target == null) "افزودن مدیر جدید" else "ویرایش مدیر ${target.displayName}") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     OutlinedTextField(value = username, onValueChange = { username = it }, enabled = target == null, label = { Text("نام کاربری (انگلیسی)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value = displayName, onValueChange = { displayName = it }, label = { Text("نام نمایشی") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(
@@ -183,6 +187,21 @@ fun AdminManagersSection(
                                 },
                                 label = { Text(r.labelFa) }
                             )
+                        }
+                    }
+                    if (role != AdminRole.SUPER_ADMIN) {
+                        Text("دسترسی اختصاصی بخش‌ها:", style = MaterialTheme.typography.labelMedium)
+                        Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            AdminSection.sidebarSections.filter { it != AdminSection.LOGOUT }.forEach { sec ->
+                                val checked = perms.contains(sec)
+                                FilterChip(
+                                    selected = checked,
+                                    onClick = {
+                                        perms = if (checked) perms - sec else perms + sec
+                                    },
+                                    label = { Text(sec.titleFa) }
+                                )
+                            }
                         }
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {

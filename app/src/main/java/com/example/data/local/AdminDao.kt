@@ -202,4 +202,46 @@ interface AdminDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertSnapshot(snapshot: MetricSnapshotEntity)
+
+    // --- Per-Template Module Records ---
+    @Query("SELECT * FROM template_module_records WHERE templateId = :templateId ORDER BY sortOrder ASC, updatedAt DESC")
+    fun observeTemplateRecords(templateId: String): Flow<List<TemplateModuleRecordEntity>>
+
+    @Query("SELECT * FROM template_module_records WHERE templateId = :templateId ORDER BY sortOrder ASC, updatedAt DESC")
+    suspend fun getTemplateRecords(templateId: String): List<TemplateModuleRecordEntity>
+
+    @Query("SELECT * FROM template_module_records WHERE templateId = :templateId AND recordType = :recordType ORDER BY sortOrder ASC, updatedAt DESC")
+    suspend fun getTemplateRecordsByType(templateId: String, recordType: String): List<TemplateModuleRecordEntity>
+
+    @Query("SELECT * FROM template_module_records WHERE id = :id LIMIT 1")
+    suspend fun getTemplateRecordById(id: String): TemplateModuleRecordEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertTemplateRecord(record: TemplateModuleRecordEntity)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertTemplateRecordsIfMissing(records: List<TemplateModuleRecordEntity>)
+
+    @Query("DELETE FROM template_module_records WHERE id = :id")
+    suspend fun deleteTemplateRecord(id: String)
+
+    // --- Per-Template Change History ---
+    @Query("SELECT * FROM template_change_history WHERE templateId = :templateId ORDER BY changedAt DESC LIMIT 200")
+    suspend fun getTemplateChangeHistory(templateId: String): List<TemplateChangeHistoryEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertTemplateChange(change: TemplateChangeHistoryEntity)
+
+    // --- Per-Template Backups ---
+    @Query("SELECT * FROM template_backups WHERE templateId = :templateId ORDER BY createdAt DESC")
+    suspend fun getTemplateBackups(templateId: String): List<TemplateBackupEntity>
+
+    @Query("SELECT * FROM template_backups WHERE id = :id LIMIT 1")
+    suspend fun getTemplateBackupById(id: String): TemplateBackupEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertTemplateBackup(backup: TemplateBackupEntity)
+
+    @Query("DELETE FROM template_backups WHERE id = :id")
+    suspend fun deleteTemplateBackup(id: String)
 }
