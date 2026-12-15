@@ -1,31 +1,56 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.HealthAndSafety
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.ScrollableTabRow
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -34,20 +59,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.example.data.local.DeployedBotEntity
 import com.example.data.templates.BotTemplateCatalog
 import com.example.domain.model.BotPlatform
 import com.example.ui.components.DeploymentOutcomeDialog
+import com.example.ui.components.LtrCopyableBox
 import com.example.ui.components.PlatformBadge
-import com.example.ui.screens.manage.BotCodeEditorTab
-import com.example.ui.screens.manage.BotContentManagerTab
-import com.example.ui.screens.manage.BotKvInspectorTab
-import com.example.ui.screens.manage.BotLiveTestTab
-import com.example.ui.screens.manage.BotOverviewTab
-import com.example.ui.screens.manage.BotSettingsEditTab
 import com.example.ui.theme.ErrorRed
+import com.example.ui.theme.JetBrainsMonoFamily
+import com.example.ui.theme.SuccessGreen
 import com.example.ui.viewmodel.MargoUiState
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -55,53 +80,11 @@ import com.example.ui.viewmodel.MargoUiState
 fun BotDetailManageScreen(
     bot: DeployedBotEntity,
     uiState: MargoUiState,
-    autoRubikaBridgeEnabled: Boolean,
-    initialTab: Int = 0,
     onBack: () -> Unit,
-    onResetManageState: () -> Unit,
-    onToggleAutoRubikaBridge: (Boolean) -> Unit,
-    onToggleWorkerActive: (DeployedBotEntity, Boolean) -> Unit,
     onRepairWebhooks: (DeployedBotEntity) -> Unit,
     onCheckDiagnostics: (DeployedBotEntity) -> Unit,
     onPingWorker: (String) -> Unit,
-    onFetchWorkerLogs: (String) -> Unit,
-    onRefreshStructuredLogs: (String) -> Unit,
-    onClearStructuredLogs: (String) -> Unit,
-    onLoadContentManager: (DeployedBotEntity) -> Unit,
-    onAddStoreProduct: (DeployedBotEntity, String, String, String) -> Unit,
-    onDeleteStoreProduct: (DeployedBotEntity, String) -> Unit,
-    onUpdateOrderStatus: (DeployedBotEntity, String, String) -> Unit,
-    onReplyTicket: (DeployedBotEntity, String, String) -> Unit,
-    onAddAutoRule: (DeployedBotEntity, String, String) -> Unit,
-    onDeleteAutoRule: (DeployedBotEntity, String) -> Unit,
-    onClearAnonQueue: (DeployedBotEntity) -> Unit,
-    onSendMessageOrBroadcast: (DeployedBotEntity, String, String, BotPlatform?) -> Unit,
-    onAddAiPlan: (DeployedBotEntity, String, String, Int, Int, Boolean) -> Unit,
-    onDeleteAiPlan: (DeployedBotEntity, String) -> Unit,
-    onApproveAiOrder: (DeployedBotEntity, String, Boolean) -> Unit,
-    onGrantAiCredits: (DeployedBotEntity, String, Int, Int, Boolean) -> Unit,
-    onDeleteUploadedFile: (DeployedBotEntity, String) -> Unit,
-    onInspectReceipt: (DeployedBotEntity, String, String) -> Unit,
-    onClearReceiptUrl: () -> Unit,
-    onTestAndSaveRateApi: (DeployedBotEntity, String, String, Boolean) -> Unit,
-    onSaveQuickExtraConfig: (DeployedBotEntity, Map<String, String>) -> Unit,
-    onVerifyToken: (BotPlatform, String) -> Unit,
-    onUpdateBotSettings: (
-        DeployedBotEntity,
-        String,
-        BotPlatform,
-        String,
-        String,
-        String,
-        String,
-        Map<String, String>,
-        Boolean
-    ) -> Unit,
-    onTriggerWorkerRubikaPoll: (String) -> Unit,
-    onPollRubikaOnce: (DeployedBotEntity) -> Unit,
-    onToggleRubikaBridge: (DeployedBotEntity) -> Unit,
     onSimulateRubikaWebhook: (String, String) -> Unit,
-    onSimulateTelegramWebhook: (String, String) -> Unit,
     onSendTestMessage: (BotPlatform, String, String, String) -> Unit,
     onLoadKvKeys: (String) -> Unit,
     onReadKvKey: (String, String) -> Unit,
@@ -109,16 +92,15 @@ fun BotDetailManageScreen(
     onDeleteKvKey: (String, String) -> Unit,
     onFetchRemoteScript: (DeployedBotEntity, (String) -> Unit) -> Unit,
     onRedeployScript: (DeployedBotEntity, String) -> Unit,
-    onUpgradeFromTemplate: (DeployedBotEntity) -> Unit,
     onDeleteBot: (DeployedBotEntity, Boolean) -> Unit,
     onClearOutcome: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var selectedTab by remember(bot.id, initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 5)) }
+    var selectedTab by remember { mutableIntStateOf(0) }
     var showDeleteDialog by remember { mutableStateOf(false) }
     var deleteRemoteWorker by remember { mutableStateOf(true) }
 
-    var scriptEditorText by remember(bot.id, bot.workerScript) {
+    var scriptEditorText by remember(bot.id) {
         mutableStateOf(
             bot.workerScript.ifBlank {
                 BotTemplateCatalog.generateWorkerScript(bot.templateId, bot.displayName)
@@ -127,18 +109,8 @@ fun BotDetailManageScreen(
     }
 
     LaunchedEffect(bot.id) {
-        onResetManageState()
         onCheckDiagnostics(bot)
-        onLoadContentManager(bot)
         if (bot.kvNamespaceId.isNotBlank()) {
-            onLoadKvKeys(bot.kvNamespaceId)
-        }
-    }
-
-    LaunchedEffect(selectedTab, bot.kvNamespaceId) {
-        if (selectedTab == 1) {
-            onLoadContentManager(bot)
-        } else if (selectedTab == 4 && bot.kvNamespaceId.isNotBlank()) {
             onLoadKvKeys(bot.kvNamespaceId)
         }
     }
@@ -214,25 +186,16 @@ fun BotDetailManageScreen(
                 .padding(innerPadding),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            val tabs = listOf(
-                "نمای کلی",
-                "محتوا و پیام",
-                "تنظیمات",
-                "تست زنده",
-                "دیتابیس KV",
-                "کد ورکر"
-            )
-            ScrollableTabRow(
+            val tabs = listOf("نمای کلی و وب‌هوک", "تست زنده", "دیتابیس KV", "کد ورکر")
+            TabRow(
                 selectedTabIndex = selectedTab,
-                edgePadding = 12.dp,
                 modifier = Modifier.widthIn(max = 760.dp)
             ) {
                 tabs.forEachIndexed { idx, title ->
                     Tab(
                         selected = selectedTab == idx,
                         onClick = { selectedTab = idx },
-                        text = { Text(title, style = MaterialTheme.typography.labelMedium) },
-                        modifier = Modifier.testTag("manage_tab_$idx")
+                        text = { Text(title, style = MaterialTheme.typography.labelMedium) }
                     )
                 }
             }
@@ -243,71 +206,20 @@ fun BotDetailManageScreen(
                     .widthIn(max = 760.dp)
             ) {
                 when (selectedTab) {
-                    0 -> BotOverviewTab(
+                    0 -> OverviewTab(
                         bot = bot,
                         uiState = uiState,
-                        autoRubikaBridgeEnabled = autoRubikaBridgeEnabled,
-                        onToggleAutoRubikaBridge = onToggleAutoRubikaBridge,
-                        onToggleWorkerActive = { enabled -> onToggleWorkerActive(bot, enabled) },
                         onRepairWebhooks = { onRepairWebhooks(bot) },
-                        onCheckDiagnostics = { onCheckDiagnostics(bot) },
-                        onUpgradeFromTemplate = { onUpgradeFromTemplate(bot) },
-                        onToggleRubikaBridge = { onToggleRubikaBridge(bot) },
-                        onPollRubikaOnce = { onPollRubikaOnce(bot) }
+                        onCheckDiagnostics = { onCheckDiagnostics(bot) }
                     )
-                    1 -> BotContentManagerTab(
-                        bot = bot,
-                        uiState = uiState,
-                        onRefreshAll = { onLoadContentManager(bot) },
-                        onRefreshLogs = { onRefreshStructuredLogs(bot.workerUrl) },
-                        onClearLogs = { onClearStructuredLogs(bot.workerUrl) },
-                        onAddProduct = { n, p, d -> onAddStoreProduct(bot, n, p, d) },
-                        onDeleteProduct = { pid -> onDeleteStoreProduct(bot, pid) },
-                        onUpdateOrderStatus = { oid, st -> onUpdateOrderStatus(bot, oid, st) },
-                        onReplyTicket = { tid, txt -> onReplyTicket(bot, tid, txt) },
-                        onAddAutoRule = { k, v -> onAddAutoRule(bot, k, v) },
-                        onDeleteAutoRule = { k -> onDeleteAutoRule(bot, k) },
-                        onClearAnonQueue = { onClearAnonQueue(bot) },
-                        onSendMessageOrBroadcast = { msg, cid, plat ->
-                            onSendMessageOrBroadcast(bot, msg, cid, plat)
-                        },
-                        onAddAiPlan = { name, price, credits, days, unlimited ->
-                            onAddAiPlan(bot, name, price, credits, days, unlimited)
-                        },
-                        onDeleteAiPlan = { pid -> onDeleteAiPlan(bot, pid) },
-                        onApproveAiOrder = { oid, approve -> onApproveAiOrder(bot, oid, approve) },
-                        onGrantAiCredits = { uid, credits, days, unlimited ->
-                            onGrantAiCredits(bot, uid, credits, days, unlimited)
-                        },
-                        onDeleteUploadedFile = { code -> onDeleteUploadedFile(bot, code) },
-                        onInspectReceipt = { plat, fid -> onInspectReceipt(bot, plat, fid) },
-                        onClearReceiptUrl = onClearReceiptUrl,
-                        onTestAndSaveRateApi = { url, fallback, save ->
-                            onTestAndSaveRateApi(bot, url, fallback, save)
-                        },
-                        onSaveQuickExtraConfig = { updates -> onSaveQuickExtraConfig(bot, updates) }
-                    )
-                    2 -> BotSettingsEditTab(
-                        bot = bot,
-                        uiState = uiState,
-                        onVerifyToken = onVerifyToken,
-                        onSaveAndRedeploy = { name, plat, tg, rb, admin, ai, extra, regen ->
-                            onUpdateBotSettings(bot, name, plat, tg, rb, admin, ai, extra, regen)
-                        }
-                    )
-                    3 -> BotLiveTestTab(
+                    1 -> LiveTestTab(
                         bot = bot,
                         uiState = uiState,
                         onPingWorker = { onPingWorker(bot.workerUrl) },
-                        onFetchLogs = { onFetchWorkerLogs(bot.workerUrl) },
-                        onTriggerWorkerPoll = { onTriggerWorkerRubikaPoll(bot.workerUrl) },
-                        onPollRubikaOnce = { onPollRubikaOnce(bot) },
-                        onToggleRubikaBridge = { onToggleRubikaBridge(bot) },
                         onSimulateRubika = { txt -> onSimulateRubikaWebhook(bot.workerUrl, txt) },
-                        onSimulateTelegram = { txt -> onSimulateTelegramWebhook(bot.workerUrl, txt) },
                         onSendDirect = onSendTestMessage
                     )
-                    4 -> BotKvInspectorTab(
+                    2 -> KvInspectorTab(
                         bot = bot,
                         uiState = uiState,
                         onRefreshKeys = { onLoadKvKeys(bot.kvNamespaceId) },
@@ -315,19 +227,469 @@ fun BotDetailManageScreen(
                         onSaveKey = { k, v -> onSaveKvKey(bot.kvNamespaceId, k, v) },
                         onDeleteKey = { k -> onDeleteKvKey(bot.kvNamespaceId, k) }
                     )
-                    5 -> BotCodeEditorTab(
+                    3 -> CodeEditorTab(
                         scriptText = scriptEditorText,
                         isDeploying = uiState.isDeploying,
                         onScriptChange = { scriptEditorText = it },
                         onPullFromCloudflare = {
                             onFetchRemoteScript(bot) { remote -> scriptEditorText = remote }
                         },
-                        onRedeploy = { onRedeployScript(bot, scriptEditorText) },
-                        onResetToTemplate = {
-                            scriptEditorText = BotTemplateCatalog.generateWorkerScript(bot.templateId, bot.displayName)
-                        }
+                        onRedeploy = { onRedeployScript(bot, scriptEditorText) }
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OverviewTab(
+    bot: DeployedBotEntity,
+    uiState: MargoUiState,
+    onRepairWebhooks: () -> Unit,
+    onCheckDiagnostics: () -> Unit
+) {
+    LazyColumn(
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            LtrCopyableBox(label = "آدرس Cloudflare Worker", value = bot.workerUrl)
+        }
+        if (bot.kvNamespaceId.isNotBlank()) {
+            item {
+                LtrCopyableBox(label = "شناسه دیتابیس Cloudflare KV", value = bot.kvNamespaceId)
+            }
+        }
+
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Button(
+                    onClick = onRepairWebhooks,
+                    enabled = !uiState.isRunningDiagnostics,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("repair_webhook_btn")
+                ) {
+                    Icon(Icons.Rounded.Build, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.size(6.dp))
+                    Text("ثبت/تعمیر وب‌هوک")
+                }
+
+                OutlinedButton(
+                    onClick = onCheckDiagnostics,
+                    enabled = !uiState.isRunningDiagnostics,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Rounded.HealthAndSafety, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.size(6.dp))
+                    Text("بررسی سلامت")
+                }
+            }
+        }
+
+        if (uiState.isRunningDiagnostics) {
+            item {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                    Text("در حال بررسی وضعیت ربات روی تلگرام و روبیکا...", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+
+        items(uiState.activeBotDiagnostics) { diag ->
+            Card(
+                shape = MaterialTheme.shapes.medium,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(
+                    1.dp,
+                    if (diag.isConfigured) SuccessGreen.copy(alpha = 0.5f) else ErrorRed.copy(alpha = 0.5f)
+                )
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        PlatformBadge(diag.platform)
+                        Text(
+                            text = if (diag.isConfigured) "متصل ✓" else "نیاز به تنظیم ✗",
+                            color = if (diag.isConfigured) SuccessGreen else ErrorRed,
+                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+                    if (diag.detailMessage.isNotBlank()) {
+                        Text(diag.detailMessage, style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (diag.currentUrl.isNotBlank()) {
+                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                            Text(
+                                text = diag.currentUrl,
+                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFamily),
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                    if (diag.lastError.isNotBlank()) {
+                        Text(
+                            text = "خطا: ${diag.lastError}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = ErrorRed
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LiveTestTab(
+    bot: DeployedBotEntity,
+    uiState: MargoUiState,
+    onPingWorker: () -> Unit,
+    onSimulateRubika: (String) -> Unit,
+    onSendDirect: (BotPlatform, String, String, String) -> Unit
+) {
+    var simText by remember { mutableStateOf("/start") }
+    var testChatId by remember(bot.adminChatId) { mutableStateOf(bot.adminChatId) }
+    var testMessageText by remember { mutableStateOf("تست ارسال پیام از پنل ربات ساز مارگو ✅") }
+    var selectedTestPlatform by remember(bot.platform) {
+        mutableStateOf(
+            when {
+                bot.rubikaToken.isNotBlank() -> BotPlatform.RUBIKA
+                else -> BotPlatform.TELEGRAM
+            }
+        )
+    }
+
+    LazyColumn(
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Card(
+                shape = MaterialTheme.shapes.medium,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("۱. تست سلامت کلادفلر ورکر و شبیه‌ساز روبیکا", style = MaterialTheme.typography.titleSmall)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = onPingWorker,
+                            enabled = !uiState.isTestingConsole,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Rounded.PlayArrow, contentDescription = null)
+                            Spacer(modifier = Modifier.size(4.dp))
+                            Text("تست GET / ورکر")
+                        }
+                    }
+                    OutlinedTextField(
+                        value = simText,
+                        onValueChange = { simText = it },
+                        label = { Text("متن پیام شبیه‌سازی وب‌هوک روبیکا") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Button(
+                        onClick = { onSimulateRubika(simText) },
+                        enabled = !uiState.isTestingConsole,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("ارسال شبیه‌سازی /receiveUpdate روبیکا به ورکر")
+                    }
+                }
+            }
+        }
+
+        item {
+            Card(
+                shape = MaterialTheme.shapes.medium,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("۲. ارسال مستقیم پیام تست از طریق ربات", style = MaterialTheme.typography.titleSmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (bot.rubikaToken.isNotBlank()) {
+                            FilterChip(
+                                selected = selectedTestPlatform == BotPlatform.RUBIKA,
+                                onClick = { selectedTestPlatform = BotPlatform.RUBIKA },
+                                label = { Text("روبیکا") }
+                            )
+                        }
+                        if (bot.telegramToken.isNotBlank()) {
+                            FilterChip(
+                                selected = selectedTestPlatform == BotPlatform.TELEGRAM,
+                                onClick = { selectedTestPlatform = BotPlatform.TELEGRAM },
+                                label = { Text("تلگرام") }
+                            )
+                        }
+                    }
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        OutlinedTextField(
+                            value = testChatId,
+                            onValueChange = { testChatId = it },
+                            label = { Text("Target chat_id") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    OutlinedTextField(
+                        value = testMessageText,
+                        onValueChange = { testMessageText = it },
+                        label = { Text("متن پیام") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    val activeToken = if (selectedTestPlatform == BotPlatform.RUBIKA) bot.rubikaToken else bot.telegramToken
+                    Button(
+                        onClick = { onSendDirect(selectedTestPlatform, activeToken, testChatId, testMessageText) },
+                        enabled = !uiState.isTestingConsole && activeToken.isNotBlank() && testChatId.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.size(6.dp))
+                        Text("ارسال پیام آزمایشی")
+                    }
+                }
+            }
+        }
+
+        uiState.testConsoleOutput?.let { out ->
+            item {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                ) {
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        Text(
+                            text = out,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFamily),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun KvInspectorTab(
+    bot: DeployedBotEntity,
+    uiState: MargoUiState,
+    onRefreshKeys: () -> Unit,
+    onReadKey: (String) -> Unit,
+    onSaveKey: (String, String) -> Unit,
+    onDeleteKey: (String) -> Unit
+) {
+    var editKey by remember { mutableStateOf("") }
+    var editVal by remember { mutableStateOf("") }
+
+    LaunchedEffect(uiState.selectedKvPair) {
+        uiState.selectedKvPair?.let {
+            editKey = it.key
+            editVal = it.value
+        }
+    }
+
+    LazyColumn(
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        if (bot.kvNamespaceId.isBlank()) {
+            item {
+                Text("این ورکر فاقد KV Namespace ثبت‌شده است.", style = MaterialTheme.typography.bodyMedium)
+            }
+            return@LazyColumn
+        }
+
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.Rounded.Storage, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Text("کلیدهای دیتابیس KV (${uiState.kvKeys.size})", style = MaterialTheme.typography.titleMedium)
+                }
+                OutlinedButton(onClick = onRefreshKeys, enabled = !uiState.isLoadingKv) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.size(4.dp))
+                    Text("بروزرسانی")
+                }
+            }
+        }
+
+        if (uiState.kvKeys.isNotEmpty()) {
+            items(uiState.kvKeys) { key ->
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onReadKey(key) },
+                    color = MaterialTheme.colorScheme.surface,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                            Text(
+                                text = key,
+                                style = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMonoFamily)
+                            )
+                        }
+                        Text("مشاهده", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                    }
+                }
+            }
+        } else if (!uiState.isLoadingKv) {
+            item {
+                Text(
+                    text = "هنوز کلیدی در KV ذخیره نشده است (با اولین پیام کاربر در ربات ایجاد می‌شود).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        item {
+            Card(
+                shape = MaterialTheme.shapes.medium,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("ویرایش یا افزودن رکورد KV", style = MaterialTheme.typography.titleSmall)
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        OutlinedTextField(
+                            value = editKey,
+                            onValueChange = { editKey = it },
+                            label = { Text("Key Name") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = editVal,
+                            onValueChange = { editVal = it },
+                            label = { Text("JSON / Text Value") },
+                            minLines = 3,
+                            maxLines = 8,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { onSaveKey(editKey, editVal) },
+                            enabled = editKey.isNotBlank() && !uiState.isLoadingKv,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.size(4.dp))
+                            Text("ذخیره در KV")
+                        }
+                        if (editKey.isNotBlank()) {
+                            OutlinedButton(
+                                onClick = { onDeleteKey(editKey) },
+                                enabled = !uiState.isLoadingKv
+                            ) {
+                                Text("حذف کلید")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CodeEditorTab(
+    scriptText: String,
+    isDeploying: Boolean,
+    onScriptChange: (String) -> Unit,
+    onPullFromCloudflare: () -> Unit,
+    onRedeploy: () -> Unit
+) {
+    LazyColumn(
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onPullFromCloudflare,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Rounded.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.size(6.dp))
+                    Text("دریافت از کلادفلر")
+                }
+                Button(
+                    onClick = onRedeploy,
+                    enabled = !isDeploying && scriptText.isNotBlank(),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    if (isDeploying) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    } else {
+                        Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                    }
+                    Spacer(modifier = Modifier.size(6.dp))
+                    Text("استقرار مجدد")
+                }
+            }
+        }
+
+        item {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                OutlinedTextField(
+                    value = scriptText,
+                    onValueChange = onScriptChange,
+                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFamily),
+                    minLines = 18,
+                    maxLines = 36,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
     }

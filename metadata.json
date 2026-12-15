@@ -1,6 +1,6 @@
 {
   "name": "ربات ساز مارگو",
-  "description": "استودیو ساخت و مدیریت واقعی ربات‌های تلگرام و روبیکا متصل به کلادفلر ورکرز (Cloudflare Workers) با ۱۴ الگوی آماده، پنل مدیریت، تست زنده و بازرس دیتابیس KV",
+  "description": "استودیو ساخت و مدیریت واقعی ربات‌های تلگرام و روبیکا متصل به کلادفلر ورکرز (Cloudflare Workers) با ۱۵ الگوی آماده، پنل مدیریت، تست زنده و بازرس دیتابیس KV",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

@@ -18,8 +18,7 @@ data class CloudflareCredentials(
     val accountName: String = "",
     val workersSubdomain: String = "",
     val isVerified: Boolean = false,
-    val darkTheme: Boolean = true,
-    val autoRubikaBridge: Boolean = true
+    val darkTheme: Boolean = true
 )
 
 class CredentialsStore(private val context: Context) {
@@ -30,7 +29,6 @@ class CredentialsStore(private val context: Context) {
         val CF_WORKERS_SUBDOMAIN = stringPreferencesKey("cf_workers_subdomain")
         val CF_IS_VERIFIED = booleanPreferencesKey("cf_is_verified")
         val DARK_THEME = booleanPreferencesKey("dark_theme")
-        val AUTO_RUBIKA_BRIDGE = booleanPreferencesKey("auto_rubika_bridge")
     }
 
     val credentialsFlow: Flow<CloudflareCredentials> = context.margoDataStore.data.map { prefs ->
@@ -40,8 +38,7 @@ class CredentialsStore(private val context: Context) {
             accountName = prefs[Keys.CF_ACCOUNT_NAME] ?: "",
             workersSubdomain = prefs[Keys.CF_WORKERS_SUBDOMAIN] ?: "",
             isVerified = prefs[Keys.CF_IS_VERIFIED] ?: false,
-            darkTheme = prefs[Keys.DARK_THEME] ?: true,
-            autoRubikaBridge = prefs[Keys.AUTO_RUBIKA_BRIDGE] ?: true
+            darkTheme = prefs[Keys.DARK_THEME] ?: true
         )
     }
 
@@ -64,12 +61,6 @@ class CredentialsStore(private val context: Context) {
     suspend fun setDarkTheme(enabled: Boolean) {
         context.margoDataStore.edit { prefs ->
             prefs[Keys.DARK_THEME] = enabled
-        }
-    }
-
-    suspend fun setAutoRubikaBridge(enabled: Boolean) {
-        context.margoDataStore.edit { prefs ->
-            prefs[Keys.AUTO_RUBIKA_BRIDGE] = enabled
         }
     }
 

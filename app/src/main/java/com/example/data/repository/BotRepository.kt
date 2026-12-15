@@ -1,40 +1,25 @@
 package com.example.data.repository
 
-import com.example.data.local.AdminDao
 import com.example.data.local.CloudflareCredentials
 import com.example.data.local.CredentialsStore
 import com.example.data.local.DeployedBotDao
 import com.example.data.local.DeployedBotEntity
-import com.example.data.local.SystemLogEntity
-import com.example.data.local.SystemNotificationEntity
 import com.example.data.network.CloudflareApiClient
 import com.example.data.network.RubikaBotApiClient
 import com.example.data.network.TelegramBotApiClient
 import com.example.data.templates.BotTemplateCatalog
 import com.example.domain.model.ApiResult
-import com.example.domain.model.BotAiOrder
-import com.example.domain.model.BotAiPlan
-import com.example.domain.model.BotAiUserSummary
-import com.example.domain.model.BotBroadcastUser
 import com.example.domain.model.BotIdentity
 import com.example.domain.model.BotPlatform
-import com.example.domain.model.BotStoreOrder
-import com.example.domain.model.BotStoreProduct
-import com.example.domain.model.BotSupportTicket
-import com.example.domain.model.BotUploadedFile
 import com.example.domain.model.CloudflareAccount
 import com.example.domain.model.CloudflareKvPair
 import com.example.domain.model.CloudflareWorkerSummary
 import com.example.domain.model.DeploymentStepResult
 import com.example.domain.model.WebhookDiagnostic
-import com.example.domain.model.WorkerLogEntry
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
-import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
 
 data class DeployBotRequest(
     val existingId: String? = null,
@@ -57,24 +42,15 @@ data class DeployBotOutcome(
     val summaryMessage: String
 )
 
-data class RubikaBridgePollResult(
-    val nextOffsetId: String,
-    val receivedCount: Int,
-    val repliedCount: Int,
-    val lastError: String = ""
-)
-
 class BotRepository(
     private val credentialsStore: CredentialsStore,
     private val botDao: DeployedBotDao,
     val cloudflareApi: CloudflareApiClient = CloudflareApiClient(),
     val telegramApi: TelegramBotApiClient = TelegramBotApiClient(),
-    val rubikaApi: RubikaBotApiClient = RubikaBotApiClient(),
-    private val adminDao: AdminDao? = null
+    val rubikaApi: RubikaBotApiClient = RubikaBotApiClient()
 ) {
     val credentialsFlow: Flow<CloudflareCredentials> = credentialsStore.credentialsFlow
     val deployedBotsFlow: Flow<List<DeployedBotEntity>> = botDao.observeAll()
-    private val outboxDrainCounters = ConcurrentHashMap<String, Int>()
 
     suspend fun verifyAndConnectCloudflare(
         apiToken: String,
@@ -151,10 +127,6 @@ class BotRepository(
         credentialsStore.setDarkTheme(enabled)
     }
 
-    suspend fun setAutoRubikaBridge(enabled: Boolean) {
-        credentialsStore.setAutoRubikaBridge(enabled)
-    }
-
     suspend fun clearCloudflareCredentials() {
         credentialsStore.clearCredentials()
     }
@@ -179,83 +151,15 @@ class BotRepository(
             )
         }
 
-        // Enforce central admin policies for new deployments
-        if (adminDao != null && request.existingId == null) {
-            val sysSettings = adminDao.getSettings()
-            if (sysSettings?.maintenanceMode == true) {
-                return DeployBotOutcome(
-                    bot = null,
-                    steps = listOf(DeploymentStepResult("بررسی وضعیت سیستم", false, "سیستم در حالت تعمیرات است و ساخت ربات جدید موقتاً متوقف شده است.")),
-                    success = false,
-                    summaryMessage = "حالت تعمیرات فعال است."
-                )
-            }
-            val allBots = deployedBotsFlow.first()
-            if (sysSettings != null && allBots.size >= sysSettings.defaultBotLimit) {
-                return DeployBotOutcome(
-                    bot = null,
-                    steps = listOf(DeploymentStepResult("سقف مجاز ربات‌ها", false, "حداکثر تعداد ربات مجاز (${sysSettings.defaultBotLimit}) پر شده است.")),
-                    success = false,
-                    summaryMessage = "سقف ساخت ربات سیستم تکمیل شده است."
-                )
-            }
-            val tplCfg = adminDao.getTemplateConfig(request.templateId)
-            if (tplCfg != null) {
-                if (tplCfg.isArchived || !tplCfg.isEnabled) {
-                    return DeployBotOutcome(
-                        bot = null,
-                        steps = listOf(DeploymentStepResult("وضعیت قالب", false, "این قالب توسط مدیر غیرفعال یا آرشیو شده است.")),
-                        success = false,
-                        summaryMessage = "قالب انتخاب‌شده غیرفعال است."
-                    )
-                }
-                if (tplCfg.usageLimit > 0 && allBots.count { it.templateId == request.templateId } >= tplCfg.usageLimit) {
-                    return DeployBotOutcome(
-                        bot = null,
-                        steps = listOf(DeploymentStepResult("محدودیت استفاده قالب", false, "ظرفیت ساخت ربات با این قالب (${tplCfg.usageLimit}) تکمیل شده است.")),
-                        success = false,
-                        summaryMessage = "ظرفیت استفاده از این قالب تکمیل شده است."
-                    )
-                }
-            }
-            val ownerId = request.adminChatId.split(",").firstOrNull()?.trim().orEmpty()
-            if (ownerId.isNotBlank()) {
-                val ownerUser = adminDao.getUser(ownerId)
-                if (ownerUser?.isBanned == true) {
-                    return DeployBotOutcome(
-                        bot = null,
-                        steps = listOf(DeploymentStepResult("بررسی دسترسی کاربر", false, "حساب مالک مسدود شده است.")),
-                        success = false,
-                        summaryMessage = "کاربر مالک مسدود است."
-                    )
-                }
-            }
-        }
-
         val needsTg = request.platform == BotPlatform.TELEGRAM || request.platform == BotPlatform.DUAL
         val needsRubika = request.platform == BotPlatform.RUBIKA || request.platform == BotPlatform.DUAL
 
-        val normalizedTgToken = telegramApi.normalizeToken(request.telegramToken)
-        val normalizedRubikaToken = rubikaApi.normalizeToken(request.rubikaToken)
-
         var tgIdentity: BotIdentity? = null
         if (needsTg) {
-            if (normalizedTgToken.isBlank()) {
-                steps += DeploymentStepResult("تأیید توکن تلگرام (getMe)", false, "توکن ربات تلگرام خالی است.")
-                return DeployBotOutcome(null, steps, false, "خطا در توکن تلگرام: توکن وارد نشده است.")
-            }
-            when (val res = telegramApi.getMe(normalizedTgToken)) {
+            when (val res = telegramApi.getMe(request.telegramToken)) {
                 is ApiResult.Error -> {
-                    if (res.code > 0) {
-                        steps += DeploymentStepResult("تأیید توکن تلگرام (getMe)", false, res.message)
-                        return DeployBotOutcome(null, steps, false, "خطا در توکن تلگرام: ${res.message}")
-                    } else {
-                        steps += DeploymentStepResult(
-                            "تأیید توکن تلگرام (عبور از فیلترینگ)",
-                            true,
-                            "دسترسی مستقیم گوشی به تلگرام برقرار نشد؛ ثبت وب‌هوک از طریق کلادفلر ادامه می‌یابد."
-                        )
-                    }
+                    steps += DeploymentStepResult("تأیید توکن تلگرام (getMe)", false, res.message)
+                    return DeployBotOutcome(null, steps, false, "خطا در توکن تلگرام: ${res.message}")
                 }
                 is ApiResult.Success -> {
                     tgIdentity = res.data
@@ -313,13 +217,8 @@ class BotRepository(
         }
 
         val template = BotTemplateCatalog.findById(request.templateId)
-        val rawScriptOrDefault = request.customWorkerScript?.takeIf { it.isNotBlank() }
+        val workerScript = request.customWorkerScript?.takeIf { it.isNotBlank() }
             ?: BotTemplateCatalog.generateWorkerScript(request.templateId, request.displayName)
-        val workerScript = BotTemplateCatalog.ensureValidWorkerModuleScript(
-            rawScript = rawScriptOrDefault,
-            botName = request.displayName.ifBlank { template.titleFa },
-            templateId = request.templateId
-        )
 
         val extraJson = JSONObject().apply {
             request.extraConfig.forEach { (k, v) -> put(k, v) }
@@ -332,13 +231,13 @@ class BotRepository(
             "EXTRA_CONFIG" to extraJson
         )
         val secretVars = buildMap {
-            if (normalizedTgToken.isNotBlank()) put("TG_TOKEN", normalizedTgToken)
-            if (normalizedRubikaToken.isNotBlank()) put("RUBIKA_TOKEN", normalizedRubikaToken)
+            if (request.telegramToken.isNotBlank()) put("TG_TOKEN", request.telegramToken.trim())
+            if (request.rubikaToken.isNotBlank()) put("RUBIKA_TOKEN", rubikaApi.normalizeToken(request.rubikaToken))
             if (request.aiApiKey.isNotBlank()) put("AI_API_KEY", request.aiApiKey.trim())
         }
 
-        val aiPref = request.extraConfig["AI_PROVIDER"]?.lowercase() ?: "auto"
-        val useCfAiBinding = template.usesAiBinding && (aiPref == "cf" || aiPref == "auto" || aiPref.isBlank())
+        val useCfAiBinding = template.usesAiBinding &&
+            (request.extraConfig["AI_PROVIDER"]?.lowercase() ?: "cf") == "cf"
 
         var uploadRes = cloudflareApi.uploadModuleWorker(
             apiToken = creds.apiToken,
@@ -389,36 +288,13 @@ class BotRepository(
         }
 
         val workerUrl = "https://$workerName.$subdomain.workers.dev"
-        waitForWorkerEdgeReady(workerUrl)
         val statusParts = mutableListOf<String>()
         var allWebhooksOk = true
 
         if (needsTg) {
-            when (val tgHook = setTelegramWebhookWithFallback(workerUrl, normalizedTgToken)) {
+            when (val tgHook = telegramApi.setWebhook(request.telegramToken, "$workerUrl/telegram")) {
                 is ApiResult.Success -> {
-                    if (tgIdentity == null) {
-                        val proxyMe = cloudflareApi.callWorkerTelegramAdmin(workerUrl, normalizedTgToken, "getMe")
-                        if (proxyMe is ApiResult.Success) {
-                            val r = proxyMe.data.optJSONObject("result")
-                            if (r != null) {
-                                tgIdentity = BotIdentity(
-                                    platform = BotPlatform.TELEGRAM,
-                                    id = r.optLong("id").toString(),
-                                    title = r.optString("first_name", "Telegram Bot"),
-                                    username = r.optString("username")
-                                )
-                            }
-                        }
-                    }
-                    val info = getTelegramWebhookInfoWithFallback(workerUrl, normalizedTgToken)
-                    val hookVerified = info is ApiResult.Success && info.data.isConfigured
-                    val hookErr = (info as? ApiResult.Success)?.data?.lastError.orEmpty()
-                    val detail = when {
-                        hookErr.isNotBlank() -> "${tgHook.data} | هشدار تلگرام: $hookErr"
-                        hookVerified -> "${tgHook.data} (تأیید شده روی سرور تلگرام)"
-                        else -> tgHook.data
-                    }
-                    steps += DeploymentStepResult("ثبت وب‌هوک تلگرام", true, detail)
+                    steps += DeploymentStepResult("ثبت وب‌هوک تلگرام", true, tgHook.data)
                     statusParts += "TG ✓"
                 }
                 is ApiResult.Error -> {
@@ -430,15 +306,7 @@ class BotRepository(
         }
 
         if (needsRubika) {
-            when (val cronRes = cloudflareApi.setWorkerCronSchedules(creds.apiToken, creds.accountId, workerName, listOf("*/15 * * * *"))) {
-                is ApiResult.Success -> {
-                    steps += DeploymentStepResult("کرون‌پولینگ خودکار روبیکا", true, "دریافت دوره‌ای روبیکا هر ۱۵ دقیقه (بهینه‌سازی مصرف KV)")
-                }
-                is ApiResult.Error -> {
-                    steps += DeploymentStepResult("کرون‌پولینگ روبیکا (اختیاری)", true, "تنظیم کرون خودکار انجام نشد؛ از وب‌هوک یا پل زنده داخل اپ استفاده کنید")
-                }
-            }
-            when (val rubHook = rubikaApi.registerAllEndpoints(normalizedRubikaToken, workerUrl)) {
+            when (val rubHook = rubikaApi.registerAllEndpoints(request.rubikaToken, workerUrl)) {
                 is ApiResult.Success -> {
                     steps += DeploymentStepResult("ثبت اندپوینت‌های روبیکا (v3)", true, rubHook.data.detailMessage)
                     statusParts += "Rubika ✓"
@@ -447,55 +315,6 @@ class BotRepository(
                     allWebhooksOk = false
                     steps += DeploymentStepResult("ثبت اندپوینت‌های روبیکا (v3)", false, rubHook.message)
                     statusParts += "Rubika ✗"
-                }
-            }
-            when (val edgeProbe = cloudflareApi.testWorkerRubikaEdge(workerUrl)) {
-                is ApiResult.Success -> {
-                    val reachable = edgeProbe.data.optBoolean("rubikaReachable", false)
-                    val detail = edgeProbe.data.optString("detail")
-                    if (reachable) {
-                        steps += DeploymentStepResult(
-                            "تست ارتباط سرور کلادفلر با روبیکا",
-                            true,
-                            "سرور کلادفلر به botapi.rubika.ir متصل شد ✓"
-                        )
-                    } else if (creds.autoRubikaBridge) {
-                        val cleared = rubikaApi.clearWebhookEndpoints(normalizedRubikaToken, workerUrl)
-                        if (cleared is ApiResult.Success) {
-                            allWebhooksOk = true
-                            steps += DeploymentStepResult(
-                                "فعال‌سازی خودکار پل زنده روبیکا",
-                                true,
-                                "سرور کلادفلر به روبیکا دسترسی مستقیم نداشت؛ تمام وب‌هوک‌ها (پیام و دکمه‌های اینلاین) برای پل زنده پاک‌سازی شد ✓"
-                            )
-                        } else {
-                            steps += DeploymentStepResult(
-                                "هشدار شبکه کلادفلر به روبیکا",
-                                false,
-                                "سرور کلادفلر نتوانست به روبیکا وصل شود ($detail). پل زنده اپلیکیشن پیام‌ها را پردازش می‌کند."
-                            )
-                        }
-                    } else {
-                        steps += DeploymentStepResult(
-                            "هشدار شبکه کلادفلر به روبیکا",
-                            false,
-                            "سرور کلادفلر نتوانست به روبیکا وصل شود ($detail). برای پاسخ‌دهی فوری، در صفحه مدیریت «حالت پل زنده روبیکا» را روشن کنید."
-                        )
-                    }
-                }
-                is ApiResult.Error -> {
-                    if (creds.autoRubikaBridge) {
-                        rubikaApi.clearWebhookEndpoints(normalizedRubikaToken, workerUrl)
-                    }
-                    steps += DeploymentStepResult(
-                        "بررسی دسترسی کلادفلر به روبیکا",
-                        creds.autoRubikaBridge,
-                        if (creds.autoRubikaBridge) {
-                            "پل زنده خودکار برای دریافت پیام‌ها و دکمه‌های روبیکا فعال شد ✓"
-                        } else {
-                            "تست ارتباط لبه کلادفلر ناموفق بود؛ در صورت عدم پاسخ ربات در روبیکا، از «پل زنده روبیکا» استفاده کنید."
-                        }
-                    )
                 }
             }
         }
@@ -507,9 +326,9 @@ class BotRepository(
             workerUrl = workerUrl,
             platformName = request.platform.name,
             templateId = request.templateId,
-            telegramToken = normalizedTgToken,
+            telegramToken = request.telegramToken.trim(),
             telegramUsername = tgIdentity?.username ?: "",
-            rubikaToken = normalizedRubikaToken,
+            rubikaToken = rubikaApi.normalizeToken(request.rubikaToken),
             rubikaUsername = rubikaIdentity?.username ?: "",
             kvNamespaceId = kvNamespaceId ?: "",
             adminChatId = request.adminChatId.trim(),
@@ -521,30 +340,6 @@ class BotRepository(
             isActive = allWebhooksOk
         )
         botDao.upsert(entity)
-        if (adminDao != null) {
-            adminDao.insertNotification(
-                SystemNotificationEntity(
-                    id = "ntf_${UUID.randomUUID().toString().take(8)}",
-                    type = if (request.existingId == null) "BOT_CREATED" else "ADMIN_CHANGE",
-                    title = if (request.existingId == null) "ربات جدید ساخته شد" else "ربات بروزرسانی شد",
-                    message = "ربات «${entity.displayName}» با قالب ${entity.templateId} روی ${entity.workerName} مستقر شد.",
-                    severity = if (allWebhooksOk) "INFO" else "WARN",
-                    relatedId = entity.id
-                )
-            )
-            adminDao.insertLog(
-                SystemLogEntity(
-                    id = "log_${UUID.randomUUID().toString().take(8)}",
-                    category = "BOT",
-                    severity = if (allWebhooksOk) "INFO" else "WARN",
-                    botId = entity.id,
-                    botName = entity.displayName,
-                    source = "deploy_bot",
-                    message = if (allWebhooksOk) "استقرار موفق ربات روی کلادفلر" else "استقرار انجام شد اما ثبت وب‌هوک خطا داشت",
-                    createdAt = System.currentTimeMillis()
-                )
-            )
-        }
 
         return DeployBotOutcome(
             bot = entity,
@@ -597,11 +392,10 @@ class BotRepository(
     }
 
     suspend fun repairBotWebhooks(bot: DeployedBotEntity): ApiResult<String> {
-        val creds = credentialsFlow.first()
         val msgs = mutableListOf<String>()
         var hasError = false
         if (bot.telegramToken.isNotBlank()) {
-            when (val tg = setTelegramWebhookWithFallback(bot.workerUrl, bot.telegramToken)) {
+            when (val tg = telegramApi.setWebhook(bot.telegramToken, "${bot.workerUrl}/telegram")) {
                 is ApiResult.Success -> msgs += "تلگرام: ${tg.data}"
                 is ApiResult.Error -> {
                     hasError = true
@@ -610,23 +404,11 @@ class BotRepository(
             }
         }
         if (bot.rubikaToken.isNotBlank()) {
-            val edgeProbe = cloudflareApi.testWorkerRubikaEdge(bot.workerUrl)
-            val edgeReachable = edgeProbe is ApiResult.Success && edgeProbe.data.optBoolean("rubikaReachable", false)
-            if (!edgeReachable && creds.autoRubikaBridge) {
-                when (val clr = rubikaApi.clearWebhookEndpoints(bot.rubikaToken, bot.workerUrl)) {
-                    is ApiResult.Success -> msgs += "روبیکا (حالت پل زنده خودکار): ${clr.data}"
-                    is ApiResult.Error -> {
-                        hasError = true
-                        msgs += "خطای تنظیم پل زنده روبیکا: ${clr.message}"
-                    }
-                }
-            } else {
-                when (val rb = rubikaApi.registerAllEndpoints(bot.rubikaToken, bot.workerUrl)) {
-                    is ApiResult.Success -> msgs += "روبیکا: ${rb.data.detailMessage}"
-                    is ApiResult.Error -> {
-                        hasError = true
-                        msgs += "خطای روبیکا: ${rb.message}"
-                    }
+            when (val rb = rubikaApi.registerAllEndpoints(bot.rubikaToken, bot.workerUrl)) {
+                is ApiResult.Success -> msgs += "روبیکا: ${rb.data.detailMessage}"
+                is ApiResult.Error -> {
+                    hasError = true
+                    msgs += "خطای روبیکا: ${rb.message}"
                 }
             }
         }
@@ -643,44 +425,8 @@ class BotRepository(
 
     suspend fun runDiagnostics(bot: DeployedBotEntity): List<WebhookDiagnostic> {
         val list = mutableListOf<WebhookDiagnostic>()
-
-        // Check live Cloudflare Worker status & secret bindings
-        when (val health = cloudflareApi.pingWorkerHealth(bot.workerUrl)) {
-            is ApiResult.Success -> {
-                val json = runCatching { JSONObject(health.data) }.getOrNull()
-                if (json != null) {
-                    val hasTg = json.optBoolean("hasTgToken", false)
-                    val hasRub = json.optBoolean("hasRubikaToken", false)
-                    val kv = json.optBoolean("kvConnected", false)
-                    val statusSummary = buildString {
-                        append("ورکر آنلاین ✓ | ")
-                        append("KV: ${if (kv) "✓" else "✗"}")
-                        if (bot.telegramToken.isNotBlank()) append(" | TG_TOKEN: ${if (hasTg) "✓" else "✗"}")
-                        if (bot.rubikaToken.isNotBlank()) append(" | RUBIKA_TOKEN: ${if (hasRub) "✓" else "✗"}")
-                    }
-                    list += WebhookDiagnostic(
-                        platform = bot.platform,
-                        isConfigured = kv && (bot.telegramToken.isBlank() || hasTg) && (bot.rubikaToken.isBlank() || hasRub),
-                        currentUrl = bot.workerUrl,
-                        detailMessage = statusSummary,
-                        lastError = if ((bot.telegramToken.isNotBlank() && !hasTg) || (bot.rubikaToken.isNotBlank() && !hasRub)) {
-                            "سکرت توکن در ورکر یافت نشد — دکمه «بروزرسانی هسته ورکر» را بزنید."
-                        } else ""
-                    )
-                }
-            }
-            is ApiResult.Error -> {
-                list += WebhookDiagnostic(
-                    platform = bot.platform,
-                    isConfigured = false,
-                    currentUrl = bot.workerUrl,
-                    lastError = "ورکر در دسترس نیست: ${health.message}"
-                )
-            }
-        }
-
         if (bot.telegramToken.isNotBlank()) {
-            when (val info = getTelegramWebhookInfoWithFallback(bot.workerUrl, bot.telegramToken)) {
+            when (val info = telegramApi.getWebhookInfo(bot.telegramToken)) {
                 is ApiResult.Success -> list += info.data
                 is ApiResult.Error -> list += WebhookDiagnostic(
                     platform = BotPlatform.TELEGRAM,
@@ -691,22 +437,12 @@ class BotRepository(
             }
         }
         if (bot.rubikaToken.isNotBlank()) {
-            val edgeRes = cloudflareApi.testWorkerRubikaEdge(bot.workerUrl)
-            val edgeReachable = edgeRes is ApiResult.Success && edgeRes.data.optBoolean("rubikaReachable", false)
-            val edgeDetail = when (edgeRes) {
-                is ApiResult.Success -> edgeRes.data.optString("detail")
-                is ApiResult.Error -> edgeRes.message
-            }
             when (val me = rubikaApi.getMe(bot.rubikaToken)) {
                 is ApiResult.Success -> list += WebhookDiagnostic(
                     platform = BotPlatform.RUBIKA,
-                    isConfigured = edgeReachable,
+                    isConfigured = true,
                     currentUrl = bot.workerUrl,
-                    detailMessage = buildString {
-                        append("ربات فعال: ${me.data.title} (@${me.data.username})")
-                        append(if (edgeReachable) " | ارتباط کلادفلر ↔ روبیکا ✓" else " | کلادفلر ↔ روبیکا مسدود است")
-                    },
-                    lastError = if (edgeReachable) "" else "سرور کلادفلر مستقیماً به botapi.rubika.ir دسترسی ندارد یا فیلتر است ($edgeDetail). برای پاسخ‌دهی قطعی روی دکمه «حالت پل زنده روبیکا» بزنید."
+                    detailMessage = "ربات فعال: ${me.data.title} (@${me.data.username})"
                 )
                 is ApiResult.Error -> list += WebhookDiagnostic(
                     platform = BotPlatform.RUBIKA,
@@ -753,981 +489,6 @@ class BotRepository(
         }
         botDao.deleteById(bot.id)
         return ApiResult.Success(Unit)
-    }
-
-    suspend fun fetchWorkerLogs(workerUrl: String): ApiResult<String> =
-        cloudflareApi.fetchWorkerLogs(workerUrl)
-
-    suspend fun triggerWorkerRubikaPoll(workerUrl: String): ApiResult<String> =
-        cloudflareApi.triggerWorkerRubikaPoll(workerUrl)
-
-    suspend fun sendTelegramMessageWithFallback(
-        workerUrl: String,
-        botToken: String,
-        chatId: String,
-        text: String
-    ): ApiResult<String> {
-        val direct = telegramApi.sendTestMessage(botToken, chatId, text)
-        if (direct is ApiResult.Success || direct is ApiResult.Error && direct.code > 0 || workerUrl.isBlank()) {
-            return direct
-        }
-        val payload = JSONObject().put("chat_id", chatId.trim()).put("text", text)
-        return when (val proxied = cloudflareApi.callWorkerTelegramAdmin(workerUrl, telegramApi.normalizeToken(botToken), "sendMessage", payload)) {
-            is ApiResult.Success -> {
-                val msgId = proxied.data.optJSONObject("result")?.optLong("message_id", 0L) ?: 0L
-                ApiResult.Success("پیام از طریق پروکسی کلادفلر ارسال شد (شناسه پیام: $msgId)")
-            }
-            is ApiResult.Error -> proxied
-        }
-    }
-
-    suspend fun switchRubikaToPollingMode(bot: DeployedBotEntity): ApiResult<String> {
-        if (bot.rubikaToken.isBlank()) {
-            return ApiResult.Error("توکن ربات روبیکا ثبت نشده است.")
-        }
-        val res = rubikaApi.clearWebhookEndpoints(bot.rubikaToken, bot.workerUrl)
-        if (res is ApiResult.Success) {
-            botDao.upsert(
-                bot.copy(
-                    webhookStatusMessage = "حالت پل زنده / getUpdates فعال ✓",
-                    isActive = true
-                )
-            )
-        }
-        return res
-    }
-
-    private suspend fun executeRubikaPendingActions(
-        botToken: String,
-        pending: JSONArray?
-    ): Pair<Int, String> {
-        if (pending == null || pending.length() == 0) return 0 to ""
-        var replied = 0
-        var lastErr = ""
-        for (i in 0 until pending.length()) {
-            val action = pending.optJSONObject(i) ?: continue
-            val method = action.optString("method")
-            val payload = action.optJSONObject("payload") ?: JSONObject()
-            if (method.isBlank()) continue
-            var execRes = rubikaApi.executeRawMethod(botToken, method, payload)
-            // First fallback: strip chat_keypad while preserving inline_keypad so message buttons remain intact
-            if (execRes is ApiResult.Error && method == "sendMessage" && payload.has("chat_keypad")) {
-                val inlineOnlyPayload = JSONObject(payload.toString()).apply {
-                    remove("chat_keypad")
-                    remove("chat_keypad_type")
-                }
-                execRes = rubikaApi.executeRawMethod(botToken, method, inlineOnlyPayload)
-            }
-            // Second fallback: try chat_keypad only without inline_keypad
-            if (execRes is ApiResult.Error && method == "sendMessage" && payload.has("inline_keypad") && payload.has("chat_keypad")) {
-                val chatOnlyPayload = JSONObject(payload.toString()).apply {
-                    remove("inline_keypad")
-                }
-                execRes = rubikaApi.executeRawMethod(botToken, method, chatOnlyPayload)
-            }
-            // Final fallback: plain text message
-            if (execRes is ApiResult.Error && method == "sendMessage" && (payload.has("inline_keypad") || payload.has("chat_keypad"))) {
-                val plainPayload = JSONObject(payload.toString()).apply {
-                    remove("inline_keypad")
-                    remove("chat_keypad")
-                    remove("chat_keypad_type")
-                }
-                execRes = rubikaApi.executeRawMethod(botToken, method, plainPayload)
-            }
-            when (execRes) {
-                is ApiResult.Success -> replied++
-                is ApiResult.Error -> lastErr = execRes.message
-            }
-        }
-        return replied to lastErr
-    }
-
-    suspend fun pollRubikaAndForwardToWorker(
-        bot: DeployedBotEntity,
-        offsetId: String?
-    ): ApiResult<RubikaBridgePollResult> {
-        if (bot.rubikaToken.isBlank()) {
-            return ApiResult.Error("توکن ربات روبیکا ثبت نشده است.")
-        }
-        return when (val res = rubikaApi.getUpdates(bot.rubikaToken, offsetId, limit = 25)) {
-            is ApiResult.Error -> res
-            is ApiResult.Success -> {
-                var replied = 0
-                var lastErr = ""
-                if (res.data.updatesJson.isNotEmpty()) {
-                    val fwd = cloudflareApi.sendBridgeUpdatesBatch(bot.workerUrl, res.data.updatesJson)
-                    if (fwd is ApiResult.Success) {
-                        val fwdJson = runCatching { JSONObject(fwd.data) }.getOrNull()
-                        val handled = fwdJson?.optBoolean("handled", false) == true
-                        val pending = fwdJson?.optJSONArray("pendingActions")
-                        if (pending != null && pending.length() > 0) {
-                            val (rCount, errMsg) = executeRubikaPendingActions(bot.rubikaToken, pending)
-                            replied += rCount
-                            if (errMsg.isNotBlank()) lastErr = errMsg
-                        } else if (handled) {
-                            replied += res.data.updatesJson.size
-                        } else {
-                            val errFromWorker = fwdJson?.optString("error").orEmpty()
-                            if (errFromWorker.isNotBlank()) lastErr = errFromWorker
-                        }
-                    } else if (fwd is ApiResult.Error) {
-                        lastErr = fwd.message
-                    }
-                }
-                val cycle = (outboxDrainCounters[bot.id] ?: 0) + 1
-                outboxDrainCounters[bot.id] = cycle
-                if (res.data.updatesJson.isEmpty() && cycle % 3 == 0 && bot.workerUrl.isNotBlank()) {
-                    val outboxRes = cloudflareApi.fetchBridgeOutbox(bot.workerUrl)
-                    if (outboxRes is ApiResult.Success) {
-                        val outJson = runCatching { JSONObject(outboxRes.data) }.getOrNull()
-                        val queued = outJson?.optJSONArray("pendingActions")
-                        if (queued != null && queued.length() > 0) {
-                            val (rCount, errMsg) = executeRubikaPendingActions(bot.rubikaToken, queued)
-                            replied += rCount
-                            if (errMsg.isNotBlank()) lastErr = errMsg
-                        }
-                    }
-                }
-                ApiResult.Success(
-                    RubikaBridgePollResult(
-                        nextOffsetId = res.data.nextOffsetId,
-                        receivedCount = res.data.updatesJson.size,
-                        repliedCount = replied,
-                        lastError = lastErr
-                    )
-                )
-            }
-        }
-    }
-
-    suspend fun autoUpgradeOutdatedBotsIfNeeded(): Int {
-        val creds = credentialsFlow.first()
-        if (!creds.isVerified || creds.apiToken.isBlank() || creds.accountId.isBlank()) return 0
-        val bots = deployedBotsFlow.first()
-        val outdated = bots.filter {
-            it.isActive &&
-                it.templateId != "custom_worker" &&
-                it.workerName.isNotBlank() &&
-                !it.workerScript.contains("MARGO_RT_VER=5")
-        }.take(10)
-        if (outdated.isEmpty()) return 0
-
-        var upgraded = 0
-        for (bot in outdated) {
-            val freshScript = BotTemplateCatalog.generateWorkerScript(bot.templateId, bot.displayName)
-            val extraMap = mutableMapOf<String, String>()
-            runCatching {
-                val obj = JSONObject(bot.extraConfigJson)
-                obj.keys().forEach { k -> extraMap[k] = obj.optString(k) }
-            }
-            val plainVars = mapOf(
-                "BOT_PLATFORM" to bot.platform.name,
-                "BOT_TEMPLATE" to bot.templateId,
-                "ADMIN_CHAT_ID" to bot.adminChatId.trim(),
-                "EXTRA_CONFIG" to JSONObject().apply { extraMap.forEach { (k, v) -> put(k, v) } }.toString()
-            )
-            val secretVars = buildMap {
-                if (bot.telegramToken.isNotBlank()) put("TG_TOKEN", telegramApi.normalizeToken(bot.telegramToken))
-                if (bot.rubikaToken.isNotBlank()) put("RUBIKA_TOKEN", rubikaApi.normalizeToken(bot.rubikaToken))
-                if (bot.aiApiKey.isNotBlank()) put("AI_API_KEY", bot.aiApiKey.trim())
-            }
-            val template = BotTemplateCatalog.findById(bot.templateId)
-            val aiPref = extraMap["AI_PROVIDER"]?.lowercase() ?: "auto"
-            val useCfAiBinding = template.usesAiBinding && (aiPref == "cf" || aiPref == "auto" || aiPref.isBlank())
-            val kvId = bot.kvNamespaceId.takeIf { it.isNotBlank() }
-
-            var uploadRes = cloudflareApi.uploadModuleWorker(
-                apiToken = creds.apiToken,
-                accountId = creds.accountId,
-                scriptName = bot.workerName,
-                workerJsCode = freshScript,
-                kvNamespaceId = kvId,
-                plainVars = plainVars,
-                secretVars = secretVars,
-                includeAiBinding = useCfAiBinding
-            )
-            if (uploadRes is ApiResult.Error && useCfAiBinding) {
-                uploadRes = cloudflareApi.uploadModuleWorker(
-                    apiToken = creds.apiToken,
-                    accountId = creds.accountId,
-                    scriptName = bot.workerName,
-                    workerJsCode = freshScript,
-                    kvNamespaceId = kvId,
-                    plainVars = plainVars,
-                    secretVars = secretVars,
-                    includeAiBinding = false
-                )
-            }
-            if (uploadRes is ApiResult.Success) {
-                if (bot.rubikaToken.isNotBlank()) {
-                    cloudflareApi.setWorkerCronSchedules(
-                        creds.apiToken,
-                        creds.accountId,
-                        bot.workerName,
-                        listOf("*/15 * * * *")
-                    )
-                }
-                botDao.upsert(
-                    bot.copy(
-                        workerScript = freshScript,
-                        lastDeployedAt = System.currentTimeMillis()
-                    )
-                )
-                upgraded++
-            }
-        }
-        return upgraded
-    }
-
-    private suspend fun waitForWorkerEdgeReady(workerUrl: String) {
-        repeat(4) { attempt ->
-            if (cloudflareApi.pingWorkerHealth(workerUrl) is ApiResult.Success) return
-            if (attempt < 3) delay(1200L)
-        }
-    }
-
-    private suspend fun setTelegramWebhookWithFallback(workerUrl: String, botToken: String): ApiResult<String> {
-        val webhookUrl = "${workerUrl.trimEnd('/')}/telegram"
-        val direct = telegramApi.setWebhook(botToken, webhookUrl)
-        if (direct is ApiResult.Success || (direct is ApiResult.Error && direct.code > 0)) {
-            return direct
-        }
-        val payload = JSONObject()
-            .put("url", webhookUrl)
-            .put("drop_pending_updates", true)
-            .put("allowed_updates", JSONArray(listOf("message", "edited_message", "callback_query")))
-        return when (val proxied = cloudflareApi.callWorkerTelegramAdmin(workerUrl, telegramApi.normalizeToken(botToken), "setWebhook", payload)) {
-            is ApiResult.Success -> ApiResult.Success(
-                proxied.data.optString("description", "وب‌هوک تلگرام از طریق کلادفلر ثبت شد")
-            )
-            is ApiResult.Error -> proxied
-        }
-    }
-
-    private suspend fun getTelegramWebhookInfoWithFallback(workerUrl: String, botToken: String): ApiResult<WebhookDiagnostic> {
-        val direct = telegramApi.getWebhookInfo(botToken)
-        if (direct is ApiResult.Success || (direct is ApiResult.Error && direct.code > 0) || workerUrl.isBlank()) {
-            return direct
-        }
-        return when (val proxied = cloudflareApi.callWorkerTelegramAdmin(workerUrl, telegramApi.normalizeToken(botToken), "getWebhookInfo")) {
-            is ApiResult.Success -> {
-                val res = proxied.data.optJSONObject("result") ?: JSONObject()
-                val url = res.optString("url")
-                ApiResult.Success(
-                    WebhookDiagnostic(
-                        platform = BotPlatform.TELEGRAM,
-                        isConfigured = url.isNotBlank(),
-                        currentUrl = url,
-                        pendingUpdates = res.optInt("pending_update_count", 0),
-                        lastError = res.optString("last_error_message"),
-                        detailMessage = if (url.isNotBlank()) "متصل و آماده دریافت پیام (بررسی‌شده از کلادفلر)" else "وب‌هوک تنظیم نشده است"
-                    )
-                )
-            }
-            is ApiResult.Error -> proxied
-        }
-    }
-
-    suspend fun updateBotConfigAndRedeploy(
-        bot: DeployedBotEntity,
-        displayName: String,
-        platform: BotPlatform,
-        telegramToken: String,
-        rubikaToken: String,
-        adminChatId: String,
-        aiApiKey: String,
-        extraConfig: Map<String, String>,
-        regenerateTemplateScript: Boolean = true
-    ): DeployBotOutcome {
-        val scriptToUse = if (regenerateTemplateScript && bot.templateId != "custom_worker") {
-            null
-        } else {
-            bot.workerScript.ifBlank { null }
-        }
-        return deployBot(
-            DeployBotRequest(
-                existingId = bot.id,
-                displayName = displayName,
-                workerName = bot.workerName,
-                platform = platform,
-                templateId = bot.templateId,
-                telegramToken = telegramToken,
-                rubikaToken = rubikaToken,
-                adminChatId = adminChatId,
-                aiApiKey = aiApiKey,
-                extraConfig = extraConfig,
-                customWorkerScript = scriptToUse
-            )
-        )
-    }
-
-    suspend fun setWorkerActiveState(bot: DeployedBotEntity, enabled: Boolean): ApiResult<DeployedBotEntity> {
-        val creds = credentialsFlow.first()
-        if (creds.apiToken.isBlank() || creds.accountId.isBlank()) {
-            return ApiResult.Error("اتصال کلادفلر تنظیم نشده است.")
-        }
-        return when (val res = cloudflareApi.enableWorkerSubdomain(creds.apiToken, creds.accountId, bot.workerName, enabled)) {
-            is ApiResult.Error -> res
-            is ApiResult.Success -> {
-                val updated = bot.copy(
-                    isActive = enabled,
-                    webhookStatusMessage = if (enabled) "ورکر فعال شد ✓" else "ورکر موقتاً متوقف شد ⏸"
-                )
-                botDao.upsert(updated)
-                ApiResult.Success(updated)
-            }
-        }
-    }
-
-    suspend fun fetchStructuredWorkerLogs(workerUrl: String): ApiResult<List<WorkerLogEntry>> {
-        return when (val res = cloudflareApi.fetchWorkerLogs(workerUrl)) {
-            is ApiResult.Error -> res
-            is ApiResult.Success -> {
-                val list = runCatching {
-                    val root = JSONObject(res.data)
-                    val arr = root.optJSONArray("logs") ?: JSONArray()
-                    buildList {
-                        for (i in 0 until arr.length()) {
-                            val obj = arr.optJSONObject(i) ?: continue
-                            add(
-                                WorkerLogEntry(
-                                    at = obj.optString("at"),
-                                    level = obj.optString("level", "info"),
-                                    source = obj.optString("source", "worker"),
-                                    detail = obj.optString("detail")
-                                )
-                            )
-                        }
-                    }
-                }.getOrDefault(emptyList())
-                ApiResult.Success(list)
-            }
-        }
-    }
-
-    suspend fun sendBotMessage(
-        bot: DeployedBotEntity,
-        platform: BotPlatform,
-        chatId: String,
-        text: String
-    ): ApiResult<String> {
-        val cleanChat = chatId.trim()
-        if (cleanChat.isBlank()) return ApiResult.Error("شناسه چت مقصد وارد نشده است.")
-        if (text.isBlank()) return ApiResult.Error("متن پیام خالی است.")
-        return when (platform) {
-            BotPlatform.RUBIKA -> {
-                if (bot.rubikaToken.isBlank()) ApiResult.Error("توکن روبیکا ثبت نشده است.")
-                else rubikaApi.sendTestMessage(bot.rubikaToken, cleanChat, text)
-            }
-            BotPlatform.TELEGRAM -> {
-                if (bot.telegramToken.isBlank()) ApiResult.Error("توکن تلگرام ثبت نشده است.")
-                else sendTelegramMessageWithFallback(bot.workerUrl, bot.telegramToken, cleanChat, text)
-            }
-            BotPlatform.DUAL -> {
-                if (bot.rubikaToken.isNotBlank() && !cleanChat.all { it.isDigit() || it == '-' }) {
-                    rubikaApi.sendTestMessage(bot.rubikaToken, cleanChat, text)
-                } else if (bot.telegramToken.isNotBlank()) {
-                    sendTelegramMessageWithFallback(bot.workerUrl, bot.telegramToken, cleanChat, text)
-                } else {
-                    rubikaApi.sendTestMessage(bot.rubikaToken, cleanChat, text)
-                }
-            }
-        }
-    }
-
-    suspend fun broadcastToTargets(
-        bot: DeployedBotEntity,
-        targets: List<BotBroadcastUser>,
-        messageText: String
-    ): ApiResult<Pair<Int, Int>> {
-        if (targets.isEmpty()) return ApiResult.Error("هیچ کاربری برای ارسال همگانی ثبت نشده است.")
-        if (messageText.isBlank()) return ApiResult.Error("متن پیام همگانی خالی است.")
-        var sent = 0
-        var failed = 0
-        for (target in targets.distinctBy { "${it.platform}_${it.chatId}" }) {
-            val platform = when (target.platform.lowercase()) {
-                "rubika" -> BotPlatform.RUBIKA
-                "telegram" -> BotPlatform.TELEGRAM
-                else -> bot.platform
-            }
-            when (sendBotMessage(bot, platform, target.chatId, messageText)) {
-                is ApiResult.Success -> sent++
-                is ApiResult.Error -> failed++
-            }
-        }
-        return ApiResult.Success(sent to failed)
-    }
-
-    suspend fun ensureKvNamespaceForBot(bot: DeployedBotEntity): ApiResult<String> {
-        if (bot.kvNamespaceId.isNotBlank()) return ApiResult.Success(bot.kvNamespaceId)
-        val creds = credentialsFlow.first()
-        if (creds.apiToken.isBlank() || creds.accountId.isBlank()) {
-            return ApiResult.Error("کلادفلر متصل نیست.")
-        }
-        val title = "margo_kv_${bot.workerName}"
-        return when (val res = cloudflareApi.createOrReuseKvNamespace(creds.apiToken, creds.accountId, title)) {
-            is ApiResult.Error -> res
-            is ApiResult.Success -> {
-                botDao.upsert(bot.copy(kvNamespaceId = res.data.id))
-                ApiResult.Success(res.data.id)
-            }
-        }
-    }
-
-    suspend fun loadStoreProducts(namespaceId: String): ApiResult<List<BotStoreProduct>> {
-        return when (val res = readKvValue(namespaceId, "store_products")) {
-            is ApiResult.Error -> {
-                if (res.code == 404) ApiResult.Success(emptyList()) else res
-            }
-            is ApiResult.Success -> {
-                val list = runCatching {
-                    val arr = JSONArray(res.data.value)
-                    buildList {
-                        for (i in 0 until arr.length()) {
-                            val o = arr.optJSONObject(i) ?: continue
-                            add(
-                                BotStoreProduct(
-                                    id = o.optString("id"),
-                                    name = o.optString("name"),
-                                    price = o.optString("price"),
-                                    desc = o.optString("desc")
-                                )
-                            )
-                        }
-                    }
-                }.getOrDefault(emptyList())
-                ApiResult.Success(list)
-            }
-        }
-    }
-
-    suspend fun saveStoreProducts(namespaceId: String, products: List<BotStoreProduct>): ApiResult<Unit> {
-        val arr = JSONArray()
-        products.forEach { p ->
-            arr.put(
-                JSONObject()
-                    .put("id", p.id)
-                    .put("name", p.name)
-                    .put("price", p.price)
-                    .put("desc", p.desc)
-            )
-        }
-        return writeKvValue(namespaceId, "store_products", arr.toString())
-    }
-
-    suspend fun loadStoreOrders(namespaceId: String): ApiResult<List<BotStoreOrder>> {
-        return when (val res = readKvValue(namespaceId, "store_orders")) {
-            is ApiResult.Error -> if (res.code == 404) ApiResult.Success(emptyList()) else res
-            is ApiResult.Success -> {
-                val list = runCatching {
-                    val arr = JSONArray(res.data.value)
-                    buildList {
-                        for (i in 0 until arr.length()) {
-                            val o = arr.optJSONObject(i) ?: continue
-                            val itemsArr = o.optJSONArray("items") ?: JSONArray()
-                            val summary = buildList {
-                                for (j in 0 until itemsArr.length()) {
-                                    add(itemsArr.optJSONObject(j)?.optString("name").orEmpty())
-                                }
-                            }.filter { it.isNotBlank() }.joinToString("، ")
-                            add(
-                                BotStoreOrder(
-                                    id = o.optString("id"),
-                                    userId = o.optString("userId"),
-                                    chatId = o.optString("chatId"),
-                                    platform = o.optString("platform"),
-                                    total = o.opt("total")?.toString().orEmpty(),
-                                    status = o.optString("status", "در انتظار بررسی"),
-                                    createdAt = o.optString("createdAt"),
-                                    itemsSummary = summary,
-                                    receiptText = o.optString("receiptText"),
-                                    receiptFileId = o.optString("receiptFileId"),
-                                    receiptPlatform = o.optString("receiptPlatform", o.optString("platform"))
-                                )
-                            )
-                        }
-                    }
-                }.getOrDefault(emptyList())
-                ApiResult.Success(list)
-            }
-        }
-    }
-
-    suspend fun updateStoreOrderStatus(
-        bot: DeployedBotEntity,
-        orderId: String,
-        newStatus: String
-    ): ApiResult<String> {
-        if (bot.kvNamespaceId.isBlank()) return ApiResult.Error("دیتابیس KV متصل نیست.")
-        val rawRes = readKvValue(bot.kvNamespaceId, "store_orders")
-        if (rawRes is ApiResult.Error) return rawRes
-        val rawStr = (rawRes as ApiResult.Success).data.value
-        var targetChat = ""
-        var targetPlatform = ""
-        val arr = JSONArray(rawStr)
-        var found = false
-        for (i in 0 until arr.length()) {
-            val o = arr.optJSONObject(i) ?: continue
-            if (o.optString("id") == orderId) {
-                o.put("status", newStatus)
-                targetChat = o.optString("chatId")
-                targetPlatform = o.optString("platform")
-                found = true
-                break
-            }
-        }
-        if (!found) return ApiResult.Error("سفارش $orderId یافت نشد.")
-        val saveRes = writeKvValue(bot.kvNamespaceId, "store_orders", arr.toString())
-        if (saveRes is ApiResult.Error) return saveRes
-
-        var notified = false
-        if (targetChat.isNotBlank()) {
-            val plat = if (targetPlatform.equals("rubika", true)) BotPlatform.RUBIKA else BotPlatform.TELEGRAM
-            notified = sendBotMessage(
-                bot,
-                plat,
-                targetChat,
-                "🔔 وضعیت سفارش $orderId بروزرسانی شد: $newStatus"
-            ) is ApiResult.Success
-        }
-        return ApiResult.Success(
-            if (notified) "وضعیت سفارش تغییر کرد و پیام به مشتری ارسال شد."
-            else "وضعیت سفارش در دیتابیس بروزرسانی شد."
-        )
-    }
-
-    suspend fun loadSupportTickets(namespaceId: String): ApiResult<List<BotSupportTicket>> {
-        return when (val res = readKvValue(namespaceId, "tickets_list")) {
-            is ApiResult.Error -> if (res.code == 404) ApiResult.Success(emptyList()) else res
-            is ApiResult.Success -> {
-                val list = runCatching {
-                    val arr = JSONArray(res.data.value)
-                    buildList {
-                        for (i in 0 until arr.length()) {
-                            val o = arr.optJSONObject(i) ?: continue
-                            add(
-                                BotSupportTicket(
-                                    id = o.optString("id"),
-                                    userId = o.optString("userId"),
-                                    chatId = o.optString("chatId"),
-                                    platform = o.optString("platform"),
-                                    message = o.optString("message"),
-                                    status = o.optString("status", "باز"),
-                                    createdAt = o.optString("createdAt")
-                                )
-                            )
-                        }
-                    }
-                }.getOrDefault(emptyList())
-                ApiResult.Success(list)
-            }
-        }
-    }
-
-    suspend fun replySupportTicket(
-        bot: DeployedBotEntity,
-        ticketId: String,
-        replyText: String
-    ): ApiResult<String> {
-        if (bot.kvNamespaceId.isBlank()) return ApiResult.Error("دیتابیس KV متصل نیست.")
-        if (replyText.isBlank()) return ApiResult.Error("متن پاسخ تیکت خالی است.")
-        val rawRes = readKvValue(bot.kvNamespaceId, "tickets_list")
-        if (rawRes is ApiResult.Error) return rawRes
-        val arr = JSONArray((rawRes as ApiResult.Success).data.value)
-        var targetChat = ""
-        var targetPlatform = ""
-        var found = false
-        for (i in 0 until arr.length()) {
-            val o = arr.optJSONObject(i) ?: continue
-            if (o.optString("id") == ticketId) {
-                o.put("status", "پاسخ داده شد")
-                targetChat = o.optString("chatId")
-                targetPlatform = o.optString("platform")
-                found = true
-                break
-            }
-        }
-        if (!found) return ApiResult.Error("تیکت #$ticketId یافت نشد.")
-        if (targetChat.isNotBlank()) {
-            val plat = if (targetPlatform.equals("rubika", true)) BotPlatform.RUBIKA else BotPlatform.TELEGRAM
-            val sendRes = sendBotMessage(
-                bot,
-                plat,
-                targetChat,
-                "📩 پاسخ پشتیبانی برای تیکت #$ticketId:\n\n$replyText"
-            )
-            if (sendRes is ApiResult.Error) return sendRes
-        }
-        val saveRes = writeKvValue(bot.kvNamespaceId, "tickets_list", arr.toString())
-        if (saveRes is ApiResult.Error) return saveRes
-        return ApiResult.Success("پاسخ تیکت #$ticketId با موفقیت برای کاربر ارسال و ثبت شد.")
-    }
-
-    suspend fun loadAutoRules(namespaceId: String): ApiResult<Map<String, String>> {
-        return when (val res = readKvValue(namespaceId, "auto_rules")) {
-            is ApiResult.Error -> if (res.code == 404) ApiResult.Success(emptyMap()) else res
-            is ApiResult.Success -> {
-                val map = linkedMapOf<String, String>()
-                runCatching {
-                    val obj = JSONObject(res.data.value)
-                    obj.keys().forEach { k -> map[k] = obj.optString(k) }
-                }
-                ApiResult.Success(map)
-            }
-        }
-    }
-
-    suspend fun saveAutoRules(namespaceId: String, rules: Map<String, String>): ApiResult<Unit> {
-        val obj = JSONObject()
-        rules.forEach { (k, v) -> obj.put(k, v) }
-        return writeKvValue(namespaceId, "auto_rules", obj.toString())
-    }
-
-    suspend fun loadBroadcastUsers(namespaceId: String): ApiResult<List<BotBroadcastUser>> {
-        return when (val res = readKvValue(namespaceId, "bc_users")) {
-            is ApiResult.Error -> if (res.code == 404) ApiResult.Success(emptyList()) else res
-            is ApiResult.Success -> {
-                val list = runCatching {
-                    val arr = JSONArray(res.data.value)
-                    buildList {
-                        for (i in 0 until arr.length()) {
-                            val o = arr.optJSONObject(i) ?: continue
-                            val cid = o.optString("chatId")
-                            if (cid.isNotBlank()) {
-                                add(BotBroadcastUser(cid, o.optString("platform")))
-                            }
-                        }
-                    }
-                }.getOrDefault(emptyList())
-                ApiResult.Success(list)
-            }
-        }
-    }
-
-    suspend fun loadAiPlans(namespaceId: String): ApiResult<List<BotAiPlan>> {
-        return when (val res = readKvValue(namespaceId, "ai_plans")) {
-            is ApiResult.Error -> {
-                if (res.code == 404) {
-                    ApiResult.Success(
-                        listOf(
-                            BotAiPlan("vip_50", "بسته ۵۰ پیام هوشمند", "49000", 50, 30, false),
-                            BotAiPlan("vip_200", "بسته ۲۰۰ پیام حرفه‌ای", "129000", 200, 30, false),
-                            BotAiPlan("vip_unlim", "اشتراک VIP نامحدود ماهانه", "249000", 99999, 30, true)
-                        )
-                    )
-                } else res
-            }
-            is ApiResult.Success -> {
-                val list = runCatching {
-                    val arr = JSONArray(res.data.value)
-                    buildList {
-                        for (i in 0 until arr.length()) {
-                            val o = arr.optJSONObject(i) ?: continue
-                            add(
-                                BotAiPlan(
-                                    id = o.optString("id"),
-                                    name = o.optString("name"),
-                                    price = o.opt("price")?.toString().orEmpty(),
-                                    credits = o.optInt("credits", 50),
-                                    days = o.optInt("days", 30),
-                                    unlimited = o.optBoolean("unlimited", false)
-                                )
-                            )
-                        }
-                    }
-                }.getOrDefault(emptyList())
-                ApiResult.Success(list)
-            }
-        }
-    }
-
-    suspend fun saveAiPlans(namespaceId: String, plans: List<BotAiPlan>): ApiResult<Unit> {
-        val arr = JSONArray()
-        plans.forEach { p ->
-            arr.put(
-                JSONObject()
-                    .put("id", p.id)
-                    .put("name", p.name)
-                    .put("price", p.price)
-                    .put("credits", p.credits)
-                    .put("days", p.days)
-                    .put("unlimited", p.unlimited)
-            )
-        }
-        return writeKvValue(namespaceId, "ai_plans", arr.toString())
-    }
-
-    suspend fun loadAiOrders(namespaceId: String): ApiResult<List<BotAiOrder>> {
-        return when (val res = readKvValue(namespaceId, "ai_orders")) {
-            is ApiResult.Error -> if (res.code == 404) ApiResult.Success(emptyList()) else res
-            is ApiResult.Success -> {
-                val list = runCatching {
-                    val arr = JSONArray(res.data.value)
-                    buildList {
-                        for (i in 0 until arr.length()) {
-                            val o = arr.optJSONObject(i) ?: continue
-                            add(
-                                BotAiOrder(
-                                    id = o.optString("id"),
-                                    userId = o.optString("userId"),
-                                    chatId = o.optString("chatId"),
-                                    platform = o.optString("platform"),
-                                    planId = o.optString("planId"),
-                                    planName = o.optString("planName"),
-                                    price = o.opt("price")?.toString().orEmpty(),
-                                    credits = o.optInt("credits", 50),
-                                    days = o.optInt("days", 30),
-                                    unlimited = o.optBoolean("unlimited", false),
-                                    receiptText = o.optString("receiptText"),
-                                    receiptFileId = o.optString("receiptFileId"),
-                                    receiptPlatform = o.optString("receiptPlatform", o.optString("platform")),
-                                    status = o.optString("status", "در انتظار تایید"),
-                                    createdAt = o.optString("createdAt")
-                                )
-                            )
-                        }
-                    }
-                }.getOrDefault(emptyList())
-                ApiResult.Success(list)
-            }
-        }
-    }
-
-    suspend fun loadAiUsers(namespaceId: String): ApiResult<List<BotAiUserSummary>> {
-        return when (val res = readKvValue(namespaceId, "ai_users_list")) {
-            is ApiResult.Error -> if (res.code == 404) ApiResult.Success(emptyList()) else res
-            is ApiResult.Success -> {
-                val list = runCatching {
-                    val arr = JSONArray(res.data.value)
-                    buildList {
-                        for (i in 0 until arr.length()) {
-                            val o = arr.optJSONObject(i) ?: continue
-                            add(
-                                BotAiUserSummary(
-                                    userId = o.optString("userId"),
-                                    chatId = o.optString("chatId"),
-                                    platform = o.optString("platform"),
-                                    credits = o.optInt("credits", 0),
-                                    isVip = o.optBoolean("isVip", false),
-                                    vipUntil = o.optLong("vipUntil", 0L),
-                                    unlimited = o.optBoolean("unlimited", false),
-                                    usedCount = o.optInt("usedCount", 0)
-                                )
-                            )
-                        }
-                    }
-                }.getOrDefault(emptyList())
-                ApiResult.Success(list)
-            }
-        }
-    }
-
-    suspend fun approveOrRejectAiOrder(
-        bot: DeployedBotEntity,
-        orderId: String,
-        approve: Boolean
-    ): ApiResult<String> {
-        val nsRes = ensureKvNamespaceForBot(bot)
-        if (nsRes is ApiResult.Error) return nsRes
-        val nsId = (nsRes as ApiResult.Success).data
-        val rawRes = readKvValue(nsId, "ai_orders")
-        if (rawRes is ApiResult.Error) return rawRes
-        val arr = JSONArray((rawRes as ApiResult.Success).data.value)
-        var targetObj: JSONObject? = null
-        for (i in 0 until arr.length()) {
-            val o = arr.optJSONObject(i) ?: continue
-            if (o.optString("id") == orderId) {
-                targetObj = o
-                break
-            }
-        }
-        val ord = targetObj ?: return ApiResult.Error("سفارش اشتراک $orderId یافت نشد.")
-        val userId = ord.optString("userId")
-        val chatId = ord.optString("chatId")
-        val platformStr = ord.optString("platform")
-        val planName = ord.optString("planName")
-
-        if (approve) {
-            val addCredits = ord.optInt("credits", 50)
-            val days = ord.optInt("days", 30)
-            val unlimited = ord.optBoolean("unlimited", false)
-            grantManualAiCredits(bot, userId, chatId, platformStr, addCredits, days, unlimited)
-            ord.put("status", "تایید شد")
-        } else {
-            ord.put("status", "رد شد")
-        }
-        val saveOrd = writeKvValue(nsId, "ai_orders", arr.toString())
-        if (saveOrd is ApiResult.Error) return saveOrd
-
-        if (chatId.isNotBlank()) {
-            val plat = if (platformStr.equals("rubika", true)) BotPlatform.RUBIKA else BotPlatform.TELEGRAM
-            val msg = if (approve) {
-                "🎉 پرداخت شما تایید شد و اشتراک «$planName» روی حساب هوش مصنوعی شما فعال گردید!"
-            } else {
-                "❌ رسید ارسالی برای سفارش $orderId تایید نشد. در صورت نیاز دوباره ارسال کنید."
-            }
-            sendBotMessage(bot, plat, chatId, msg)
-        }
-        return ApiResult.Success(
-            if (approve) "اشتراک $orderId تایید و اعتبار کاربر شارژ شد." else "سفارش $orderId رد شد و به کاربر اطلاع داده شد."
-        )
-    }
-
-    suspend fun grantManualAiCredits(
-        bot: DeployedBotEntity,
-        userId: String,
-        chatId: String = userId,
-        platformStr: String = bot.platformName.lowercase(),
-        addCredits: Int,
-        vipDays: Int,
-        unlimited: Boolean
-    ): ApiResult<String> {
-        val nsRes = ensureKvNamespaceForBot(bot)
-        if (nsRes is ApiResult.Error) return nsRes
-        val nsId = (nsRes as ApiResult.Success).data
-        val userKey = "ai_user_$userId"
-        val curObj = when (val r = readKvValue(nsId, userKey)) {
-            is ApiResult.Success -> runCatching { JSONObject(r.data.value) }.getOrNull() ?: JSONObject()
-            is ApiResult.Error -> JSONObject()
-        }
-        val now = System.currentTimeMillis()
-        val nextCredits = (curObj.optInt("credits", 0) + addCredits).coerceAtLeast(0)
-        val baseUntil = maxOf(now, curObj.optLong("vipUntil", 0L))
-        val nextUntil = if (vipDays > 0) baseUntil + vipDays * 86400000L else curObj.optLong("vipUntil", 0L)
-        val nextObj = JSONObject()
-            .put("userId", userId)
-            .put("chatId", curObj.optString("chatId", chatId).ifBlank { chatId })
-            .put("platform", curObj.optString("platform", platformStr).ifBlank { platformStr })
-            .put("credits", nextCredits)
-            .put("isVip", curObj.optBoolean("isVip", false) || vipDays > 0 || unlimited)
-            .put("vipUntil", nextUntil)
-            .put("unlimited", curObj.optBoolean("unlimited", false) || unlimited)
-            .put("usedCount", curObj.optInt("usedCount", 0))
-            .put("updatedAt", java.time.Instant.now().toString())
-        val saveUser = writeKvValue(nsId, userKey, nextObj.toString())
-        if (saveUser is ApiResult.Error) return saveUser
-
-        val listArr = when (val dr = readKvValue(nsId, "ai_users_list")) {
-            is ApiResult.Success -> runCatching { JSONArray(dr.data.value) }.getOrNull() ?: JSONArray()
-            is ApiResult.Error -> JSONArray()
-        }
-        val nextList = JSONArray().apply {
-            put(nextObj)
-            for (i in 0 until listArr.length()) {
-                val item = listArr.optJSONObject(i) ?: continue
-                if (item.optString("userId") != userId) put(item)
-            }
-        }
-        writeKvValue(nsId, "ai_users_list", nextList.toString())
-        return ApiResult.Success("اعتبار کاربر $userId به $nextCredits پیام بروزرسانی شد.")
-    }
-
-    suspend fun loadUploadedFiles(namespaceId: String): ApiResult<List<BotUploadedFile>> {
-        return when (val res = readKvValue(namespaceId, "uploaded_files_list")) {
-            is ApiResult.Error -> if (res.code == 404) ApiResult.Success(emptyList()) else res
-            is ApiResult.Success -> {
-                val list = runCatching {
-                    val arr = JSONArray(res.data.value)
-                    buildList {
-                        for (i in 0 until arr.length()) {
-                            val o = arr.optJSONObject(i) ?: continue
-                            add(
-                                BotUploadedFile(
-                                    code = o.optString("code"),
-                                    fileId = o.optString("fileId"),
-                                    fileType = o.optString("fileType", "document"),
-                                    name = o.optString("name"),
-                                    platform = o.optString("platform"),
-                                    downloads = o.optInt("downloads", 0),
-                                    uploadedAt = o.optLong("uploadedAt", 0L)
-                                )
-                            )
-                        }
-                    }
-                }.getOrDefault(emptyList())
-                ApiResult.Success(list)
-            }
-        }
-    }
-
-    suspend fun deleteUploadedFile(namespaceId: String, code: String): ApiResult<Unit> {
-        deleteKvKey(namespaceId, "file_$code")
-        val cur = (loadUploadedFiles(namespaceId) as? ApiResult.Success)?.data ?: emptyList()
-        val arr = JSONArray()
-        cur.filterNot { it.code == code }.forEach { f ->
-            arr.put(
-                JSONObject()
-                    .put("code", f.code)
-                    .put("fileId", f.fileId)
-                    .put("fileType", f.fileType)
-                    .put("name", f.name)
-                    .put("platform", f.platform)
-                    .put("downloads", f.downloads)
-                    .put("uploadedAt", f.uploadedAt)
-            )
-        }
-        return writeKvValue(namespaceId, "uploaded_files_list", arr.toString())
-    }
-
-    suspend fun resolveMediaFileUrl(
-        bot: DeployedBotEntity,
-        platform: String,
-        fileId: String
-    ): ApiResult<String> {
-        if (fileId.isBlank()) return ApiResult.Error("فایل ضمیمه‌ای برای این رسید ثبت نشده است.")
-        if (platform.equals("rubika", true)) {
-            return rubikaApi.getFileDownloadUrl(bot.rubikaToken, fileId)
-        }
-        val direct = telegramApi.getFileDownloadUrl(bot.telegramToken, fileId)
-        if (direct is ApiResult.Success) return direct
-        if (bot.workerUrl.isNotBlank() && bot.telegramToken.isNotBlank()) {
-            val cleanTok = telegramApi.normalizeToken(bot.telegramToken)
-            val proxied = cloudflareApi.callWorkerTelegramAdmin(
-                bot.workerUrl,
-                cleanTok,
-                "getFile",
-                JSONObject().put("file_id", fileId)
-            )
-            if (proxied is ApiResult.Success) {
-                val path = proxied.data.optJSONObject("result")?.optString("file_path").orEmpty()
-                if (path.isNotBlank()) {
-                    return ApiResult.Success("https://api.telegram.org/file/bot$cleanTok/$path")
-                }
-            }
-        }
-        return direct
-    }
-
-    suspend fun testCustomRateApiUrl(url: String): ApiResult<String> {
-        val clean = url.trim()
-        if (!clean.startsWith("http")) return ApiResult.Error("آدرس API باید با http یا https شروع شود.")
-        return cloudflareApi.pingWorkerHealth(clean)
-    }
-
-    suspend fun clearWorkerLogs(workerUrl: String): ApiResult<String> =
-        cloudflareApi.pingWorkerHealth("${workerUrl.trim().trimEnd('/')}/logs?clear=1")
-
-    suspend fun updateBotExtraConfigAndRedeploy(
-        bot: DeployedBotEntity,
-        updates: Map<String, String>
-    ): DeployBotOutcome {
-        val extraMap = linkedMapOf<String, String>()
-        runCatching {
-            val obj = JSONObject(bot.extraConfigJson)
-            obj.keys().forEach { k -> extraMap[k] = obj.optString(k) }
-        }
-        updates.forEach { (k, v) -> extraMap[k] = v }
-        return updateBotConfigAndRedeploy(
-            bot = bot,
-            displayName = bot.displayName,
-            platform = bot.platform,
-            telegramToken = bot.telegramToken,
-            rubikaToken = bot.rubikaToken,
-            adminChatId = bot.adminChatId,
-            aiApiKey = bot.aiApiKey,
-            extraConfig = extraMap,
-            regenerateTemplateScript = bot.templateId != "custom_worker"
-        )
     }
 
     suspend fun listKvKeys(namespaceId: String): ApiResult<List<String>> {

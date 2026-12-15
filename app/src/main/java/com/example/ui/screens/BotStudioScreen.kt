@@ -38,25 +38,9 @@ fun BotStudioScreen(
     onCategoryChange: (BotCategory) -> Unit,
     onSearchChange: (String) -> Unit,
     onSelectTemplate: (String) -> Unit,
-    modifier: Modifier = Modifier,
-    templateConfigs: List<com.example.data.local.TemplateConfigEntity> = emptyList(),
-    systemSettings: com.example.data.local.SystemSettingsEntity? = null
+    modifier: Modifier = Modifier
 ) {
-    val mergedTemplates = templates.mapNotNull { tpl ->
-        val cfg = templateConfigs.firstOrNull { it.templateId == tpl.id }
-        if (cfg != null && (!cfg.isEnabled || cfg.isArchived)) {
-            null
-        } else if (cfg != null) {
-            tpl.copy(
-                titleFa = cfg.customTitle.ifBlank { tpl.titleFa },
-                descriptionFa = cfg.customDescription.ifBlank { tpl.descriptionFa }
-            )
-        } else {
-            tpl
-        }
-    }
-
-    val filtered = mergedTemplates.filter { tpl ->
+    val filtered = templates.filter { tpl ->
         val matchesCategory = uiState.selectedCategory == BotCategory.ALL || tpl.category == uiState.selectedCategory
         val q = uiState.searchQuery.trim()
         val matchesSearch = q.isBlank() ||
@@ -90,33 +74,6 @@ fun BotStudioScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                if (systemSettings?.maintenanceMode == true) {
-                    androidx.compose.material3.Surface(
-                        color = com.example.ui.theme.ErrorRed.copy(alpha = 0.14f),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = "⚠️ حالت تعمیرات سیستم فعال است؛ ساخت ربات جدید موقتاً متوقف شده است.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = com.example.ui.theme.ErrorRed,
-                            modifier = Modifier.padding(10.dp)
-                        )
-                    }
-                } else if (!systemSettings?.publicAnnouncement.isNullOrBlank()) {
-                    androidx.compose.material3.Surface(
-                        color = com.example.ui.theme.CyanPrimary.copy(alpha = 0.12f),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = "📢 ${systemSettings?.publicAnnouncement}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = com.example.ui.theme.CyanPrimary,
-                            modifier = Modifier.padding(10.dp)
-                        )
-                    }
-                }
 
                 OutlinedTextField(
                     value = uiState.searchQuery,

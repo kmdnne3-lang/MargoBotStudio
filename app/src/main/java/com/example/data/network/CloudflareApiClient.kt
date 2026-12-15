@@ -7,7 +7,6 @@ import com.example.domain.model.CloudflareKvPair
 import com.example.domain.model.CloudflareWorkerSummary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import okhttp3.ConnectionPool
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
@@ -226,6 +225,16 @@ class CloudflareApiClient(
                     .put("text", v)
             )
         }
+        secretVars.forEach { (k, v) ->
+            if (v.isNotBlank()) {
+                bindings.put(
+                    JSONObject()
+                        .put("type", "secret_text")
+                        .put("name", k)
+                        .put("text", v)
+                )
+            }
+        }
         if (includeAiBinding) {
             bindings.put(
                 JSONObject()
@@ -254,67 +263,11 @@ class CloudflareApiClient(
             )
             .build()
 
-        val uploadResult = executeJsonRequest(
+        executeJsonRequest(
             Request.Builder()
                 .url("$baseUrl/accounts/${accountId.trim()}/workers/scripts/${scriptName.trim()}")
                 .header("Authorization", "Bearer ${apiToken.trim()}")
                 .put(multipartBody)
-                .build()
-        ) { Unit }
-
-        if (uploadResult is ApiResult.Error) {
-            return@withContext uploadResult
-        }
-
-        // Set each secret explicitly via Cloudflare's official /secrets endpoint
-        for ((key, value) in secretVars) {
-            if (value.isNotBlank()) {
-                val secRes = putWorkerSecret(apiToken, accountId, scriptName, key, value)
-                if (secRes is ApiResult.Error) {
-                    return@withContext ApiResult.Error(
-                        "ورکر آپلود شد اما ثبت سکرت $key خطا داد: ${secRes.message}",
-                        secRes.code
-                    )
-                }
-            }
-        }
-        ApiResult.Success(Unit)
-    }
-
-    suspend fun putWorkerSecret(
-        apiToken: String,
-        accountId: String,
-        scriptName: String,
-        secretName: String,
-        secretValue: String
-    ): ApiResult<Unit> = withContext(Dispatchers.IO) {
-        val body = JSONObject()
-            .put("name", secretName)
-            .put("text", secretValue)
-            .put("type", "secret_text")
-            .toString()
-        executeJsonRequest(
-            Request.Builder()
-                .url("$baseUrl/accounts/${accountId.trim()}/workers/scripts/${scriptName.trim()}/secrets")
-                .header("Authorization", "Bearer ${apiToken.trim()}")
-                .put(body.toRequestBody(jsonMediaType))
-                .build()
-        ) { Unit }
-    }
-
-    suspend fun setWorkerCronSchedules(
-        apiToken: String,
-        accountId: String,
-        scriptName: String,
-        crons: List<String>
-    ): ApiResult<Unit> = withContext(Dispatchers.IO) {
-        val arr = JSONArray()
-        crons.forEach { c -> arr.put(JSONObject().put("cron", c)) }
-        executeJsonRequest(
-            Request.Builder()
-                .url("$baseUrl/accounts/${accountId.trim()}/workers/scripts/${scriptName.trim()}/schedules")
-                .header("Authorization", "Bearer ${apiToken.trim()}")
-                .put(arr.toString().toRequestBody(jsonMediaType))
                 .build()
         ) { Unit }
     }
@@ -327,6 +280,7 @@ class CloudflareApiClient(
     ): ApiResult<Boolean> = withContext(Dispatchers.IO) {
         val body = JSONObject()
             .put("enabled", enabled)
+            .put("previews_enabled", false)
             .toString()
         executeJsonRequest(
             Request.Builder()
@@ -450,60 +404,6 @@ class CloudflareApiClient(
         }
     }
 
-    suspend fun fetchWorkerLogs(workerUrl: String): ApiResult<String> = withContext(Dispatchers.IO) {
-        try {
-            val base = workerUrl.trim().trimEnd('/')
-            val url = "$base/logs".toHttpUrl()
-            val req = Request.Builder().url(url).get().build()
-            client.newCall(req).execute().use { resp ->
-                val body = resp.body?.string().orEmpty()
-                if (resp.isSuccessful) {
-                    ApiResult.Success(body)
-                } else {
-                    ApiResult.Error("پاسخ HTTP ${resp.code}: $body", resp.code)
-                }
-            }
-        } catch (e: Exception) {
-            ApiResult.Error("خطا در دریافت لاگ ورکر: ${e.localizedMessage ?: "نامشخص"}")
-        }
-    }
-
-    suspend fun triggerWorkerRubikaPoll(workerUrl: String): ApiResult<String> = withContext(Dispatchers.IO) {
-        try {
-            val base = workerUrl.trim().trimEnd('/')
-            val url = "$base/poll-rubika".toHttpUrl()
-            val req = Request.Builder().url(url).get().build()
-            client.newCall(req).execute().use { resp ->
-                val body = resp.body?.string().orEmpty()
-                if (resp.isSuccessful) {
-                    ApiResult.Success(body)
-                } else {
-                    ApiResult.Error("پاسخ HTTP ${resp.code}: $body", resp.code)
-                }
-            }
-        } catch (e: Exception) {
-            ApiResult.Error("خطا در فراخوانی پولینگ ورکر: ${e.localizedMessage ?: "نامشخص"}")
-        }
-    }
-
-    suspend fun testWorkerRubikaEdge(workerUrl: String): ApiResult<JSONObject> = withContext(Dispatchers.IO) {
-        try {
-            val base = workerUrl.trim().trimEnd('/')
-            val url = "$base/test-rubika".toHttpUrl()
-            val req = Request.Builder().url(url).get().build()
-            client.newCall(req).execute().use { resp ->
-                val body = resp.body?.string().orEmpty()
-                if (resp.isSuccessful && body.isNotBlank()) {
-                    ApiResult.Success(JSONObject(body))
-                } else {
-                    ApiResult.Error("پاسخ HTTP ${resp.code}: $body", resp.code)
-                }
-            }
-        } catch (e: Exception) {
-            ApiResult.Error("خطا در تست ارتباط ورکر با روبیکا: ${e.localizedMessage ?: "نامشخص"}")
-        }
-    }
-
     suspend fun sendWebhookSimulation(
         workerUrl: String,
         pathSuffix: String,
@@ -526,115 +426,6 @@ class CloudflareApiClient(
             }
         } catch (e: Exception) {
             ApiResult.Error("خطا در تست وب‌هوک: ${e.localizedMessage ?: "نامشخص"}")
-        }
-    }
-
-    suspend fun sendBridgeUpdateRaw(
-        workerUrl: String,
-        jsonPayload: String
-    ): ApiResult<String> = withContext(Dispatchers.IO) {
-        try {
-            val base = workerUrl.trimEnd('/')
-            val req = Request.Builder()
-                .url("$base/receiveUpdate?bridge=1")
-                .header("X-Margo-Bridge", "1")
-                .post(jsonPayload.toRequestBody(jsonMediaType))
-                .build()
-            client.newCall(req).execute().use { resp ->
-                val body = resp.body?.string().orEmpty()
-                if (resp.isSuccessful) {
-                    ApiResult.Success(body)
-                } else {
-                    ApiResult.Error("HTTP ${resp.code}\n$body", resp.code)
-                }
-            }
-        } catch (e: Exception) {
-            ApiResult.Error("خطا در پل ارتباطی ورکر: ${e.localizedMessage ?: "نامشخص"}")
-        }
-    }
-
-    suspend fun sendBridgeUpdatesBatch(
-        workerUrl: String,
-        updatesJson: List<String>
-    ): ApiResult<String> = withContext(Dispatchers.IO) {
-        if (updatesJson.isEmpty()) return@withContext ApiResult.Success("{\"status\":\"OK\",\"handled\":false,\"pendingActions\":[]}")
-        try {
-            val arr = JSONArray()
-            for (raw in updatesJson) {
-                val obj = runCatching { JSONObject(raw) }.getOrNull()
-                if (obj != null) arr.put(obj)
-            }
-            val payload = JSONObject().put("updates", arr).toString()
-            val base = workerUrl.trimEnd('/')
-            val req = Request.Builder()
-                .url("$base/receiveUpdate?bridge=1")
-                .header("X-Margo-Bridge", "1")
-                .post(payload.toRequestBody(jsonMediaType))
-                .build()
-            client.newCall(req).execute().use { resp ->
-                val body = resp.body?.string().orEmpty()
-                if (resp.isSuccessful) {
-                    ApiResult.Success(body)
-                } else {
-                    ApiResult.Error("HTTP ${resp.code}\n$body", resp.code)
-                }
-            }
-        } catch (e: Exception) {
-            ApiResult.Error("خطا در ارسال دسته‌ای پل زنده: ${e.localizedMessage ?: "نامشخص"}")
-        }
-    }
-
-    suspend fun fetchBridgeOutbox(workerUrl: String): ApiResult<String> = withContext(Dispatchers.IO) {
-        try {
-            val base = workerUrl.trim().trimEnd('/')
-            if (base.isBlank()) return@withContext ApiResult.Error("آدرس ورکر خالی است")
-            val req = Request.Builder()
-                .url("$base/bridge-outbox")
-                .header("X-Margo-Bridge", "1")
-                .get()
-                .build()
-            client.newCall(req).execute().use { resp ->
-                val body = resp.body?.string().orEmpty()
-                if (resp.isSuccessful) {
-                    ApiResult.Success(body)
-                } else {
-                    ApiResult.Error("HTTP ${resp.code}: $body", resp.code)
-                }
-            }
-        } catch (e: Exception) {
-            ApiResult.Error("خطا در بررسی صف خروجی پل زنده: ${e.localizedMessage ?: "نامشخص"}")
-        }
-    }
-
-    suspend fun callWorkerTelegramAdmin(
-        workerUrl: String,
-        tgToken: String,
-        method: String,
-        payload: JSONObject = JSONObject()
-    ): ApiResult<JSONObject> = withContext(Dispatchers.IO) {
-        try {
-            val base = workerUrl.trimEnd('/')
-            val wrapper = JSONObject()
-                .put("auth", tgToken)
-                .put("method", method)
-                .put("payload", payload)
-                .toString()
-            val req = Request.Builder()
-                .url("$base/tg-admin")
-                .post(wrapper.toRequestBody(jsonMediaType))
-                .build()
-            client.newCall(req).execute().use { resp ->
-                val raw = resp.body?.string().orEmpty()
-                val json = JSONObject(raw.ifBlank { "{}" })
-                if (resp.isSuccessful && json.optBoolean("ok", false)) {
-                    ApiResult.Success(json)
-                } else {
-                    val desc = json.optString("description", "خطای پروکسی تلگرام (HTTP ${resp.code})")
-                    ApiResult.Error(desc, json.optInt("error_code", resp.code))
-                }
-            }
-        } catch (e: Exception) {
-            ApiResult.Error("خطای ارتباط با پروکسی ورکر تلگرام: ${e.localizedMessage ?: "نامشخص"}")
         }
     }
 
@@ -688,22 +479,10 @@ class CloudflareApiClient(
     }
 
     companion object {
-        private val sharedPool = ConnectionPool(12, 5, TimeUnit.MINUTES)
-
         fun defaultOkHttpClient(): OkHttpClient = OkHttpClient.Builder()
-            .connectionPool(sharedPool)
             .connectTimeout(25, TimeUnit.SECONDS)
             .readTimeout(35, TimeUnit.SECONDS)
             .writeTimeout(35, TimeUnit.SECONDS)
-            .retryOnConnectionFailure(true)
-            .build()
-
-        fun fastBridgeOkHttpClient(): OkHttpClient = OkHttpClient.Builder()
-            .connectionPool(sharedPool)
-            .connectTimeout(8, TimeUnit.SECONDS)
-            .readTimeout(12, TimeUnit.SECONDS)
-            .writeTimeout(12, TimeUnit.SECONDS)
-            .retryOnConnectionFailure(true)
             .build()
     }
 }
