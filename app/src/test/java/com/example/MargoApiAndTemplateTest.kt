@@ -626,7 +626,7 @@ class MargoApiAndTemplateTest {
                     'AIza_TEST_KEY'
                   );
                   const h = await (await tplWorker.fetch(new Request('https://w.example.workers.dev/'), qEnv, {})).json();
-                  assert.equal(h.runtimeVersion, 6, "Expected runtimeVersion 6 on " + tplId);
+                  assert.equal(h.runtimeVersion, 5, 'Expected runtimeVersion 5 on ' + tplId);
 
                   // Send batch with 2 updates (/start + secondary command/button) under quota exhaustion
                   const batchRespRaw = await tplWorker.fetch(new Request('https://w.example.workers.dev/receiveUpdate?bridge=1', {
@@ -1172,7 +1172,7 @@ class MargoApiAndTemplateTest {
     }
 
     @Test
-    fun `autoUpgradeOutdatedBotsIfNeeded upgrades workers older than current runtime and skips current ones`() = runTest {
+    fun `autoUpgradeOutdatedBotsIfNeeded upgrades workers missing MARGO_RT_VER=5 and skips current ones`() = runTest {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val credsStore = CredentialsStore(context)
         credsStore.saveCloudflareConfig("cf_tok_up", "acc_up", "TestAcc", "margo", true)

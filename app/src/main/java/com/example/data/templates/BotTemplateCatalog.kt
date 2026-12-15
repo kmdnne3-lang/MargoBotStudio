@@ -30,17 +30,18 @@ object BotTemplateCatalog {
         BotTemplate(
             id = "anon_chat",
             titleFa = "ربات چت ناشناس حرفه‌ای",
-            subtitleFa = "صف انتظار، اتصال تصادفی، کیف پول سکه و فروشگاه خرید سکه",
-            descriptionFa = "کاربران را در صف KV به صورت ناشناس به هم متصل می‌کند؛ همراه با دکمه نفر بعدی، قطع مکالمه، پروفایل، کیف پول سکه، خرید سکه با سفارش و رسید و تایید پرداخت در پنل مدیریت.",
+            subtitleFa = "صف انتظار، اتصال تصادفی و گفتگو",
+            descriptionFa = "کاربران را در صف KV به صورت ناشناس به هم متصل می‌کند؛ همراه با فروشگاه سکه، کیف پول کاربر، سفارش خرید با رسید واریز، تأیید دستی مدیر و پنل مدیریت خرید سکه در مسیر /admin.",
             category = BotCategory.SOCIAL,
             supportedPlatforms = listOf(BotPlatform.TELEGRAM, BotPlatform.RUBIKA, BotPlatform.DUAL),
-            features = listOf("صف اتصال لحظه‌ای در KV", "ارسال ناشناس پیام و فایل", "قطع گفتگو و نفر بعدی", "پروفایل کاربر و آمار", "کیف پول سکه و مصرف سکه در هر گفتگو", "خرید سکه با سفارش و رسید و تایید ادمین", "پنل مدیریت خرید سکه و بسته‌ها", "تاریخچه تراکنش‌ها با شفافیت کامل"),
+            features = listOf("صف اتصال لحظه‌ای در KV", "ارسال ناشناس پیام و فایل", "قطع گفتگو و نفر بعدی", "پروفایل کاربر و آمار", "فروشگاه سکه و کیف پول کاربر", "سفارش خرید + رسید واریز + تأیید مدیر", "پنل مدیریت خرید سکه در /admin"),
             configFields = listOf(
                 BotConfigField("WELCOME_TEXT", "پیام خوش‌آمدگویی چت ناشناس", "به ربات چت ناشناس خوش آمدی! برای شروع روی دکمه جستجو بزن.", defaultValue = "به ربات چت ناشناس خوش آمدی! برای شروع روی دکمه جستجو بزن.", isMultiline = true),
-                BotConfigField("CHAT_COST_COINS", "هزینه سکه هر گفتگو", "تعداد سکه که هر کاربر برای هر اتصال جدید پرداخت می‌کند (۰ = رایگان). پیش‌فرض رایگان است تا گفتگوها شکسته نشوند.", defaultValue = "0"),
-                BotConfigField("COIN_PAYMENT_CARD_INFO", "شماره کارت پرداخت خرید سکه", "شماره کارتی که کاربران برای خرید سکه واریز می‌کنند", defaultValue = "شماره کارت را از پنل مدیریت تنظیم کنید", isMultiline = true),
-                BotConfigField("COIN_PAYMENT_CARD_HOLDER", "نام صاحب حساب پرداخت", "نام صاحب حساب کارت واریز خرید سکه", defaultValue = "نام صاحب حساب را از پنل مدیریت تنظیم کنید"),
-                BotConfigField("COIN_PAYMENT_GUIDE", "راهنمای پرداخت خرید سکه", "راهنمایی که پس از ثبت سفارش به کاربر نمایش داده می‌شود", defaultValue = "مبلغ دقیق را واریز کنید و تصویر رسید را در همین ربات ارسال کنید. شناسه سفارش را در توضیحات واریز بنویسید.", isMultiline = true)
+                BotConfigField("ADMIN_PANEL_KEY", "کلید ورود پنل مدیریت خرید سکه", "این کلید برای باز کردن پنل /admin?key=کلید استفاده می‌شود؛ مقدار قوی و یکتا انتخاب کنید.", defaultValue = "", isSecret = true, isRequired = true),
+                BotConfigField("COIN_CARD_NUMBER", "شماره کارت پرداخت (کارت به کارت)", "شماره ۱۶ رقمی کارت فروشنده که کاربران به آن واریز می‌کنند.", defaultValue = ""),
+                BotConfigField("COIN_CARD_HOLDER", "نام صاحب کارت", "نام و نام خانوادگی صاحب حساب برای نمایش به کاربران.", defaultValue = ""),
+                BotConfigField("COIN_BANK_NAME", "نام بانک کارت", "مثال: بانک ملی", defaultValue = ""),
+                BotConfigField("COIN_PAYMENT_GUIDE", "راهنمای پرداخت و ارسال رسید", "مثال: مبلغ را دقیقاً واریز کنید، سپس عکس رسید را در ربات ارسال کنید؛ بررسی حداکثر تا چند ساعت انجام می‌شود.", defaultValue = "مبلغ را دقیقاً واریز کنید، سپس عکس رسید را در ربات ارسال کنید؛ بررسی حداکثر تا چند ساعت انجام می‌شود.", isMultiline = true)
             ),
             isPopular = true
         ),
@@ -664,285 +665,211 @@ async function handleBotEvent(ctx) {
   const welcome = ctx.config.WELCOME_TEXT || "به ربات چت ناشناس خوش آمدی! برای پیدا کردن هم‌صحبت دکمه زیر را بزن.";
   const mainButtons = [
     [{ id: "anon_find", label: "جستجوی هم‌صحبت ناشناس 🔍" }],
-    [{ id: "anon_wallet", label: "کیف پول و خرید سکه 💰" }],
-    [{ id: "anon_profile", label: "پروفایل من 👤" }, { id: "anon_stop", label: "قطع گفتگو ❌" }]
+    [{ id: "anon_profile", label: "پروفایل من 👤" }, { id: "anon_stop", label: "قطع گفتگو ❌" }],
+    [{ id: "coin_shop", label: "خرید سکه 🛒" }, { id: "coin_wallet", label: "کیف پول من 👛" }]
   ];
-  const chatCost = Math.max(0, Math.round(Number(ctx.config.CHAT_COST_COINS === undefined || ctx.config.CHAT_COST_COINS === "" ? 0 : ctx.config.CHAT_COST_COINS)));
-
-  const statusFa = {
-    PENDING: "ثبت شده ⏳",
-    AWAITING_RECEIPT: "در انتظار ارسال رسید 🧾",
-    UNDER_REVIEW: "در انتظار بررسی مدیر 👀",
-    PAID: "پرداخت شد 💳",
-    REJECTED: "رد شده ❌",
-    CANCELLED: "لغو شده 🚫",
-    COMPLETED: "تکمیل شده ✅"
-  };
-  const txTypeFa = {
-    PURCHASE: "خرید سکه 🛒",
-    USAGE: "مصرف گفتگو 💬",
-    ADMIN_ADD: "افزایش دستی مدیر ➕",
-    ADMIN_REMOVE: "کاهش دستی مدیر ➖",
-    REFUND: "بازگشت وجه ↩️"
-  };
-
-  async function coinBalance(userId) {
-    return await margoCoinBalance(ctx, userId);
-  }
-  async function coinPackages() {
-    let pkgs = await ctx.kvGet("coin_packages", []);
-    if (!Array.isArray(pkgs) || pkgs.length === 0) {
-      pkgs = margoCoinDefaultPackages();
-      await ctx.kvPut("coin_packages", pkgs);
-    }
-    return pkgs;
-  }
-  function pkgLine(p) {
-    const pay = margoCoinPayAmount(p);
-    const disc = Number(p.discount || 0);
-    let line = p.name + " — " + p.coins + " سکه | " + pay.toLocaleString("fa-IR") + " تومان";
-    if (disc > 0) line += " (" + disc + "% تخفیف)";
-    return line;
-  }
-  function openOrderExists(orders, userId, packageId) {
-    return orders.some(o => o && o.userId === String(userId) && o.packageId === packageId &&
-      ["PENDING", "AWAITING_RECEIPT", "UNDER_REVIEW", "PAID"].includes(o.status));
-  }
-  function newOrderId(orders) {
-    let oid = "";
-    do {
-      oid = "CO-" + Date.now().toString(36).toUpperCase() + "-" + Math.floor(Math.random() * 900 + 100);
-    } while (orders.some(o => o && o.id === oid));
-    return oid;
-  }
-  function pushHistory(ord, status, by, note) {
-    if (!Array.isArray(ord.statusHistory)) ord.statusHistory = [];
-    ord.statusHistory.push({ at: new Date().toISOString(), status: status, by: String(by || ""), note: String(note || "") });
-  }
 
   const myPair = await ctx.kvGet("pair_" + ctx.userId, null);
 
-  // ============ Admin Commands (coin purchase management) ============
-  if (ctx.isAdmin()) {
-    if (ctx.text === "/coin_orders" || ctx.buttonId === "admin_coin_orders") {
-      const orders = await ctx.kvGet("coin_orders", []);
-      const lines = orders.slice(0, 15).map(o =>
-        o.id + " | " + (statusFa[o.status] || o.status) + " | " + (o.pkgName || "") + " (" + o.coins + " سکه) | کاربر " + o.userId + " (" + (o.platform || "") + ")" +
-        "\n   تایید: /approve_coin " + o.id + " | رد: /reject_coin " + o.id + " دلیل"
-      );
-      await ctx.reply(
-        "📋 مدیریت خرید سکه\n🧾 تعداد کل سفارش‌ها: " + orders.length + "\n\n" +
-        (lines.length ? lines.join("\n\n") : "هنوز سفارشی ثبت نشده است."),
-        [[{ id: "admin_coin_orders", label: "بروزرسانی لیست 🔄" }]]
-      );
-      return;
-    }
-    if (ctx.text.startsWith("/approve_coin ")) {
-      const oid = ctx.text.replace("/approve_coin ", "").trim();
-      const orders = await ctx.kvGet("coin_orders", []);
-      const ord = orders.find(o => o && o.id === oid);
-      if (!ord) {
-        await ctx.reply("❌ سفارش " + oid + " پیدا نشد.");
-        return;
-      }
-      if (ord.charged) {
-        await ctx.reply("⚠️ سفارش " + oid + " قبلاً شارژ شده است (وضعیت: " + (statusFa[ord.status] || ord.status) + "). شارژ مجدد انجام نشد.");
-        return;
-      }
-      if (!["UNDER_REVIEW", "PAID", "AWAITING_RECEIPT"].includes(ord.status)) {
-        await ctx.reply("⚠️ وضعیت سفارش " + oid + " اجازه تایید ندارد: " + (statusFa[ord.status] || ord.status));
-        return;
-      }
-      const receiptCount = Array.isArray(ord.receipts) ? ord.receipts.length : 0;
-      if (receiptCount === 0) {
-        await ctx.reply("⚠️ برای سفارش " + oid + " هنوز رسیدی ثبت نشده است. ابتدا کاربر رسید ارسال کند یا با اطمینان کامل دستور را تکرار کنید:\n/approve_coin " + oid);
-        return;
-      }
-      const res = await margoCoinApproveCharge(ctx, oid, "admin:" + ctx.userId);
-      if (!res.ok) {
-        if (res.code === "ALREADY_CHARGED") {
-          await ctx.reply("⚠️ این سفارش قبلاً شارژ شده و تراکنش UNIQUE آن در دفتر ثبت است. شارژ مجدد انجام نشد. موجودی کاربر: " + res.balance);
-        } else {
-          await ctx.reply("❌ تایید سفارش ناموفق بود: " + res.code);
-        }
-        return;
-      }
-      const chargedOrd = res.order;
-      pushHistory(chargedOrd, "PAID", "admin:" + ctx.userId, "رسید تایید شد");
-      const chargedIdx = orders.findIndex(o => o && o.id === oid);
-      if (chargedIdx >= 0) orders[chargedIdx] = chargedOrd;
-      await ctx.kvPut("coin_orders", orders);
-      await ctx.reply("✅ پرداخت سفارش " + oid + " تایید شد.\n💳 " + res.coins + " سکه به کیف پول کاربر " + chargedOrd.userId + " اضافه شد.\n💰 موجودی جدید کاربر: " + res.balance + " سکه\n🧾 شناسه تراکنش: " + chargedOrd.txId);
-      const userButtons = [
-        [{ id: "anon_wallet", label: "کیف پول من 💰" }],
-        [{ id: "anon_find", label: "جستجوی هم‌صحبت ناشناس 🔍" }]
-      ];
-      await ctx.sendTo(
-        chargedOrd.chatId || chargedOrd.userId,
-        "پرداخت شما با موفقیت تأیید شد.\n\nبسته خریداری‌شده: " + (chargedOrd.pkgName || "") +
-        "\n\nسکه دریافتی: " + margoCoinFa(res.coins) + " سکه" +
-        "\n\nموجودی فعلی: " + margoCoinFa(res.balance) + " سکه" +
-        "\n\nسفارش شما با موفقیت تکمیل شد. 🙏",
-        userButtons
-      );
-      return;
-    }
-    if (ctx.text.startsWith("/reject_coin ")) {
-      const rest = ctx.text.replace("/reject_coin ", "").trim();
-      const parts = rest.split(/\s+/);
-      const oid = (parts.shift() || "").trim();
-      const reason = parts.join(" ") || "رسید ارسالی تایید نشد";
-      const orders = await ctx.kvGet("coin_orders", []);
-      const ord = orders.find(o => o && o.id === oid);
-      if (!ord) {
-        await ctx.reply("❌ سفارش " + oid + " پیدا نشد.");
-        return;
-      }
-      if (ord.charged) {
-        await ctx.reply("⚠️ سفارش " + oid + " قبلاً شارژ و تکمیل شده است و قابل رد کردن نیست.");
-        return;
-      }
-      ord.status = "REJECTED";
-      ord.rejectReason = reason;
-      pushHistory(ord, "REJECTED", "admin:" + ctx.userId, reason);
-      await ctx.kvPut("coin_orders", orders);
-      await ctx.reply("❌ سفارش " + oid + " رد شد.\nدلیل: " + reason + "\nکاربر می‌تواند رسید جدیدی برای همین سفارش ارسال کند.");
-      await ctx.sendTo(
-        ord.chatId || ord.userId,
-        "❌ رسید پرداخت سفارش " + oid + " تایید نشد.\nدلیل: " + reason +
-        "\n\nدر صورت تمایل می‌توانید تصویر رسید جدید را برای همین سفارش ارسال کنید.",
-        [[{ id: "coinreceipt_" + oid, label: "ارسال رسید جدید 🧾" }], [{ id: "anon_wallet", label: "کیف پول من 💰" }]]
-      );
-      return;
-    }
-    if (ctx.text.startsWith("/coin_msg ")) {
-      const rest = ctx.text.replace("/coin_msg ", "").trim();
-      const parts = rest.split(/\s+/);
-      const oid = (parts.shift() || "").trim();
-      const msgText = parts.join(" ");
-      const orders = await ctx.kvGet("coin_orders", []);
-      const ord = orders.find(o => o && o.id === oid);
-      if (!ord) {
-        await ctx.reply("❌ سفارش " + oid + " پیدا نشد.");
-        return;
-      }
-      if (!msgText) {
-        await ctx.reply("⚠️ متن پیام خالی است. فرمت: /coin_msg " + oid + " متن پیام");
-        return;
-      }
-      let delivered = false;
-      try {
-        await ctx.sendTo(ord.chatId || ord.userId, "📨 پیام مدیریت:\n\n" + msgText);
-        delivered = true;
-      } catch (e) {
-        delivered = false;
-      }
-      if (!Array.isArray(ord.userMsgs)) ord.userMsgs = [];
-      ord.userMsgs.push({ at: new Date().toISOString(), by: "admin:" + ctx.userId, text: msgText.slice(0, 200), delivered: delivered });
-      await ctx.kvPut("coin_orders", orders);
-      await ctx.reply(delivered ? "✅ پیام شما برای کاربر سفارش " + oid + " ارسال شد." : "❌ ارسال پیام به کاربر سفارش " + oid + " ناموفق بود.");
-      return;
-    }
-    if (ctx.text.startsWith("/coin_tx_add ") || ctx.text.startsWith("/coin_tx_remove ")) {
-      const isAdd = ctx.text.startsWith("/coin_tx_add ");
-      const rest = ctx.text.replace(isAdd ? "/coin_tx_add " : "/coin_tx_remove ", "").trim();
-      const parts = rest.split(/\s+/);
-      const targetUser = (parts.shift() || "").trim();
-      const amt = Math.abs(Math.round(Number(parts.shift() || "0")));
-      const note = parts.join(" ") || (isAdd ? "افزایش دستی توسط مدیر" : "کاهش دستی توسط مدیر");
-      if (!targetUser || !(amt > 0)) {
-        await ctx.reply("⚠️ فرمت صحیح: /coin_tx_add شناسه_کاربر تعداد [توضیح]");
-        return;
-      }
-      const res = await margoCoinAdminAdjust(ctx, targetUser, isAdd ? amt : -amt, note, note, "admin:" + ctx.userId);
-      if (res.ok) {
-        await ctx.reply((isAdd ? "➕ " : "➖ ") + amt + " سکه برای کاربر " + targetUser + " ثبت شد.\n💰 موجودی جدید: " + res.balance + " سکه\n🧾 تراکنش: " + res.txId);
+  // --- COIN: receipt interception (photo while an order awaits receipt, user not in chat)
+  if (!myPair && ctx.fileId) {
+    const openOrder = await coinFindOpenOrder(ctx.env, ctx.userId);
+    if (openOrder && ["AWAITING_RECEIPT", "UNDER_REVIEW", "REJECTED"].indexOf(String(openOrder.status)) >= 0) {
+      const r = await coinReceiptAdd(ctx.env, openOrder.orderId, {
+        userId: ctx.userId, fileId: ctx.fileId, fileType: ctx.fileType, platform: ctx.platform, note: ""
+      });
+      if (r.ok) {
+        await ctx.reply("🧾 رسید شما برای سفارش «" + openOrder.orderId + "» دریافت شد و به صف بررسی مدیر اضافه شد.\n\n📦 پکیج: " + openOrder.packageName + "\n🪙 سکه: " + openOrder.coins + "\n💰 مبلغ: " + openOrder.amount + " تومان\n\nنتیجه بررسی از طریق همین ربات اعلام می‌شود. در صورت نیاز می‌توانید رسید دیگری هم برای همین سفارش بفرستید (سفارش جدید ساخته نمی‌شود).", mainButtons);
       } else {
-        await ctx.reply("❌ عملیات ناموفق: " + res.code + " (موجودی فعلی: " + res.balance + ")");
+        await ctx.reply(r.message || "ثبت رسید ناموفق بود.", mainButtons);
       }
-      return;
-    }
-    if (ctx.text === "/coin_pkg_list" || ctx.buttonId === "admin_coin_pkgs") {
-      const pkgs = await coinPackages();
-      const lines = pkgs.slice().sort((a, b) => (a.sort || 0) - (b.sort || 0)).map(p =>
-        (p.active ? "🟢" : "🔴") + " " + p.id + " | " + p.name + " | " + p.coins + " سکه | " + p.price + " ت | تخفیف " + (p.discount || 0) + "%"
-      );
-      await ctx.reply(
-        "🏷️ بسته‌های سکه ربات:\n\n" + lines.join("\n") +
-        "\n\nویرایش کامل بسته‌ها از پنل مدیریت اپلیکیشن انجام می‌شود.",
-        [[{ id: "admin_coin_pkgs", label: "بروزرسانی 🔄" }]]
-      );
       return;
     }
   }
 
-  // ============ Receipt capture (multi-receipt per order) ============
-  const awaitingReceipt = await ctx.kvGet("await_coin_receipt_" + ctx.userId, null);
-  if (awaitingReceipt && awaitingReceipt.orderId && (ctx.fileId || (ctx.text && !ctx.text.startsWith("/")))) {
-    const orders = await ctx.kvGet("coin_orders", []);
-    const ord = orders.find(o => o && o.id === awaitingReceipt.orderId && o.userId === String(ctx.userId));
-    if (!ord || ord.charged || ["CANCELLED", "COMPLETED"].includes(ord.status)) {
-      await ctx.kvDel("await_coin_receipt_" + ctx.userId);
-      await ctx.reply("⚠️ این سفارش دیگر قابل ثبت رسید نیست.", mainButtons);
-      return;
-    }
-    if (!Array.isArray(ord.receipts)) ord.receipts = [];
-    const receiptNo = ord.receipts.length + 1;
-    ord.receipts.push({
-      n: receiptNo,
-      fileId: ctx.fileId || "",
-      fileType: ctx.fileType || "",
-      text: (ctx.text || "").slice(0, 500),
-      userId: String(ctx.userId),
-      platform: ctx.platform,
-      at: new Date().toISOString()
-    });
-    ord.status = "UNDER_REVIEW";
-    pushHistory(ord, "UNDER_REVIEW", "user:" + ctx.userId, "رسید شماره " + receiptNo + " ارسال شد");
-    await ctx.kvPut("coin_orders", orders);
-    await ctx.kvDel("await_coin_receipt_" + ctx.userId);
-    await ctx.reply(
-      "✅ رسید شماره " + receiptNo + " برای سفارش " + ord.id + " ثبت شد و در انتظار بررسی مدیر قرار گرفت.\n\n📦 بسته: " + (ord.pkgName || "") + " (" + ord.coins + " سکه)\n💳 مبلغ: " + Number(ord.payAmount || 0).toLocaleString("fa-IR") + " تومان\n\nپس از تایید مدیر، سکه‌ها به‌صورت خودکار به کیف پول شما اضافه می‌شود.",
-      [[{ id: "coinstatus_" + ord.id, label: "مشاهده وضعیت سفارش 📄" }], [{ id: "anon_wallet", label: "کیف پول من 💰" }]]
-    );
-    if (ctx.env.ADMIN_CHAT_ID) {
-      await ctx.sendTo(
-        ctx.env.ADMIN_CHAT_ID,
-        "🧾 رسید جدید خرید سکه\nسفارش: " + ord.id + "\nکاربر: " + ctx.userId + " (" + ctx.platform + ")\nبسته: " + (ord.pkgName || "") + " — " + ord.coins + " سکه | " + Number(ord.payAmount || 0).toLocaleString("fa-IR") + " تومان\nرسید شماره: " + receiptNo + (ctx.text ? "\nمتن رسید: " + ctx.text.slice(0, 200) : "") +
-        "\n\nتایید: /approve_coin " + ord.id + "\nرد: /reject_coin " + ord.id + " دلیل"
-      );
-      if (ctx.fileId) {
-        await ctx.sendFileTo(ctx.env.ADMIN_CHAT_ID, ctx.fileId, ctx.fileType || "photo", "🧾 تصویر رسید سفارش " + ord.id + " (شماره " + receiptNo + ")");
-      }
-    }
-    return;
-  }
-  if (ctx.buttonId === "coinreceipt_done") {
-    await ctx.kvDel("await_coin_receipt_" + ctx.userId);
-    await ctx.reply("✅ ثبت رسید پایان یافت. وضعیت سفارش را می‌توانید از کیف پول دنبال کنید.", mainButtons);
-    return;
-  }
-
-  // ============ Start / Help (original behavior preserved) ============
   if (ctx.text === "/start" || ctx.text === "/help") {
     await ctx.reply(welcome, mainButtons);
     return;
   }
 
-  // ============ Profile (extended with balance) ============
+  // --- COIN: shop (list active packages)
+  if (ctx.buttonId === "coin_shop" || ctx.text === "/shop") {
+    const pkgs = await coinPackagesGet(ctx.env, false);
+    if (!pkgs || pkgs.length === 0) {
+      await ctx.reply("فعلاً هیچ پکیجی برای فروش فعال نیست. بعداً دوباره امتحان کنید.", mainButtons);
+      return;
+    }
+    let txt = "🛒 فروشگاه سکه ربات\n\nپکیج مورد نظر را انتخاب کنید:\n";
+    const rows = [];
+    for (let i = 0; i < pkgs.length; i++) {
+      const p = pkgs[i];
+      const amount = Math.round((p.price || 0) * (100 - (p.discount || 0)) / 100);
+      txt += "\n" + (i + 1) + ") «" + p.name + "»\n🪙 " + p.coins + " سکه | 💰 " + amount + " تومان" + (p.discount ? " (با " + p.discount + "٪ تخفیف)" : "") + (p.description ? "\n📝 " + p.description : "") + "\n";
+      rows.push([{ id: "coin_buy_" + p.id, label: "خرید «" + p.name + "» 🛒" }]);
+    }
+    rows.push([{ id: "coin_wallet", label: "کیف پول من 👛" }]);
+    await ctx.reply(txt, rows);
+    return;
+  }
+
+  // --- COIN: buy -> create order with package snapshot
+  if (ctx.buttonId && ctx.buttonId.indexOf("coin_buy_") === 0) {
+    const pkgId = ctx.buttonId.slice("coin_buy_".length);
+    const pkgs = await coinPackagesGet(ctx.env, false);
+    const p = pkgs.find(x => String(x.id) === String(pkgId));
+    if (!p) {
+      await ctx.reply("این پکیج در دسترس نیست؛ فهرست پکیج‌ها را دوباره باز کنید.", mainButtons);
+      return;
+    }
+    const openOrder = await coinFindOpenOrder(ctx.env, ctx.userId);
+    if (openOrder) {
+      await ctx.reply("⚠️ شما یک سفارش باز دارید: " + openOrder.orderId + "\nابتدا آن سفارش را تکمیل یا لغو کنید تا سفارش تکراری ثبت نشود.", [
+        [{ id: "coin_order_status", label: "وضعیت سفارش من 🧾" }],
+        [{ id: "coin_cancel_order", label: "لغو سفارش باز 🚫" }]
+      ]);
+      return;
+    }
+    const amount = Math.round((p.price || 0) * (100 - (p.discount || 0)) / 100);
+    const created = await coinOrderCreate(ctx.env, {
+      userId: ctx.userId, chatId: ctx.chatId, platform: ctx.platform, pkg: p, amount: amount
+    });
+    if (!created.ok) {
+      await ctx.reply("ثبت سفارش ناموفق بود: " + (created.message || created.reason || "خطای نامشخص"), mainButtons);
+      return;
+    }
+    const o = created.order;
+    const card = String(ctx.config.COIN_CARD_NUMBER || "").trim();
+    const holder = String(ctx.config.COIN_CARD_HOLDER || "").trim();
+    const bank = String(ctx.config.COIN_BANK_NAME || "").trim();
+    const guide = String(ctx.config.COIN_PAYMENT_GUIDE || "").trim();
+    let payTxt = "🧾 سفارش شما با موفقیت ثبت شد!\n\n🔖 شناسه سفارش: " + o.orderId + "\n📦 پکیج: " + o.packageName + " (" + o.coins + " سکه)\n💰 مبلغ قابل پرداخت: " + amount + " تومان" + (p.discount ? " (شامل " + p.discount + "٪ تخفیف)" : "") + "\n📅 تاریخ ثبت: " + String(o.createdAt || "").slice(0, 16).replace("T", " ") + "\n";
+    payTxt += "\n💳 اطلاعات پرداخت (کارت به کارت):\n";
+    payTxt += card ? "• شماره کارت: " + card + "\n" : "• شماره کارت هنوز تنظیم نشده است؛ با پشتیبانی تماس بگیرید.\n";
+    if (holder) payTxt += "• به نام: " + holder + "\n";
+    if (bank) payTxt += "• بانک: " + bank + "\n";
+    payTxt += "• مبلغ دقیق: " + coinFmt(amount) + " تومان (لطفاً دقیقاً همین مبلغ را واریز کنید)\n\n⚠️ مهم: پس از واریز، تصویر رسید را در همین ربات ارسال کنید. مدیر رسید را بررسی می‌کند و پس از تأیید، سکه‌ها به‌صورت خودکار به کیف پول شما اضافه می‌شود.\n";
+    if (guide) payTxt += "\n📜 راهنمای پرداخت:\n" + guide + "\n";
+    await ctx.reply(payTxt, [
+      [{ id: "coin_order_status", label: "وضعیت سفارش من 🧾" }],
+      [{ id: "coin_cancel_order", label: "لغو سفارش 🚫" }],
+      [{ id: "anon_find", label: "بازگشت به چت ناشناس 🔍" }]
+    ]);
+    return;
+  }
+
+  // --- COIN: current order status
+  if (ctx.buttonId === "coin_order_status" || ctx.text === "/order") {
+    const openOrder = await coinFindOpenOrder(ctx.env, ctx.userId);
+    if (!openOrder) {
+      await ctx.reply("در حال حاضر سفارش بازی ندارید. برای خرید سکه دکمه «خرید سکه 🛒» را بزنید.", mainButtons);
+      return;
+    }
+    const w = await coinWalletGet(ctx.env, ctx.platform, ctx.userId);
+    let st = "🧾 سفارش فعلی شما\n\n🔖 شناسه: " + openOrder.orderId + "\n📦 پکیج: " + openOrder.packageName + " (" + openOrder.coins + " سکه)\n💰 مبلغ: " + openOrder.amount + " تومان\n📆 ثبت: " + String(openOrder.createdAt || "").slice(0, 16).replace("T", " ") + "\n🧾 رسیدهای ارسالی: " + (openOrder.receiptCount || 0) + "\n📌 وضعیت: ";
+    if (openOrder.status === "PENDING") st += "ثبت‌شده؛ در انتظار پرداخت";
+    else if (openOrder.status === "AWAITING_RECEIPT") st += "در انتظار ارسال رسید واریز";
+    else if (openOrder.status === "UNDER_REVIEW") st += "رسید دریافت شد؛ در حال بررسی توسط مدیر";
+    else if (openOrder.status === "REJECTED") st += "رسید رد شد ❌" + (openOrder.rejectReason ? "\n📝 دلیل رد: " + openOrder.rejectReason + "\n\nلطفاً تصویر رسید جدید را ارسال کنید؛ همین سفارش دوباره بررسی می‌شود." : "");
+    else st += openOrder.status;
+    st += "\n👛 موجودی کیف پول: " + (w.balance || 0) + " سکه";
+    await ctx.reply(st, [
+      [{ id: "coin_cancel_order", label: "لغو سفارش 🚫" }],
+      [{ id: "coin_history", label: "تاریخچه خریدها 🕘" }],
+      [{ id: "anon_find", label: "بازگشت به چت ناشناس 🔍" }]
+    ]);
+    return;
+  }
+
+  // --- COIN: cancel open order (not allowed while under review)
+  if (ctx.buttonId === "coin_cancel_order") {
+    const openOrder = await coinFindOpenOrder(ctx.env, ctx.userId);
+    if (!openOrder) {
+      await ctx.reply("سفارش بازی برای لغو وجود ندارد.", mainButtons);
+      return;
+    }
+    if (String(openOrder.status) === "UNDER_REVIEW") {
+      await ctx.reply("رسید شما در حال بررسی است و در این مرحله امکان لغو خودکار وجود ندارد؛ در صورت نیاز از طریق پنل با شما تماس گرفته می‌شود.", mainButtons);
+      return;
+    }
+    await coinOrderSetStatus(ctx.env, openOrder.orderId, "CANCELLED", "user:" + ctx.userId, "لغو سفارش توسط کاربر");
+    await ctx.reply("✅ سفارش " + openOrder.orderId + " لغو شد. هر زمان می‌توانید سفارش جدیدی ثبت کنید.", mainButtons);
+    return;
+  }
+
+  // --- COIN: wallet + transaction history
+  if (ctx.buttonId === "coin_wallet" || ctx.text === "/wallet") {
+    const prof = await coinUserProfile(ctx.env, ctx.platform, ctx.userId);
+    let txt = "👛 کیف پول شما\n\n💰 موجودی فعلی: " + (prof.wallet.balance || 0) + " سکه\n";
+    const txs = prof.txs || [];
+    if (txs.length === 0) {
+      txt += "\nهنوز تراکنشی ثبت نشده است. برای خرید سکه دکمه «خرید سکه 🛒» را بزنید.";
+    } else {
+      txt += "\n🧾 آخرین تراکنش‌ها:\n";
+      const n = Math.min(txs.length, 7);
+      for (let i = 0; i < n; i++) {
+        const t = txs[i];
+        txt += "\n" + (i + 1) + ". شناسه: " + (t.txId || "-") + "\n   نوع: " + coinTxTypeFa(t.type) + " | سکه: " + coinFmt(t.coins || 0) + (t.amount ? " | مبلغ: " + coinFmt(t.amount) + " تومان" : "") + (t.orderId ? "\n   سفارش: " + t.orderId : "") + "\n   تاریخ: " + String(t.at || "").slice(0, 16).replace("T", " ") + " | وضعیت: " + (t.status || "-") + "\n";
+      }
+    }
+    await ctx.reply(txt, [
+      [{ id: "coin_shop", label: "خرید سکه 🛒" }],
+      [{ id: "coin_history", label: "تاریخچه خریدها 🕘" }],
+      [{ id: "anon_find", label: "بازگشت به چت ناشناس 🔍" }]
+    ]);
+    return;
+  }
+
+  // --- COIN: purchase history (orders of this user)
+  if (ctx.buttonId === "coin_history" || ctx.text === "/history") {
+    const prof = await coinUserProfile(ctx.env, ctx.platform, ctx.userId);
+    const ords = prof.orders || [];
+    if (ords.length === 0) {
+      await ctx.reply("هنوز خریدی ثبت نکرده‌اید. برای شروع دکمه «خرید سکه 🛒» را بزنید.", mainButtons);
+      return;
+    }
+    let txt = "🕘 تاریخچه خریدهای شما:\n";
+    const n = Math.min(ords.length, 10);
+    for (let i = 0; i < n; i++) {
+      const o = ords[i];
+      let stFa = o.status;
+      if (o.status === "COMPLETED") stFa = "تأیید و شارژ شده ✅";
+      else if (o.status === "REJECTED") stFa = "رد شده ❌";
+      else if (o.status === "CANCELLED") stFa = "لغو شده 🚫";
+      else if (o.status === "UNDER_REVIEW") stFa = "در حال بررسی ⏳";
+      else if (o.status === "AWAITING_RECEIPT") stFa = "در انتظار رسید 🧾";
+      txt += "\n" + (i + 1) + ". " + o.orderId + "\n   📦 " + o.packageName + " | 🪙 " + coinFmt(o.coins) + " سکه | 💰 " + coinFmt(o.amount) + " تومان\n   📅 " + String(o.createdAt || "").slice(0, 16).replace("T", " ") + " | وضعیت: " + stFa + "\n";
+    }
+    await ctx.reply(txt, [
+      [{ id: "coin_shop", label: "خرید سکه 🛒" }],
+      [{ id: "coin_wallet", label: "کیف پول من 👛" }]
+    ]);
+    return;
+  }
+
+  // --- COIN: gentle reminder when user has an open order and types plain text
+  if (!myPair && ctx.text && String(ctx.text).indexOf("/") !== 0) {
+    const openOrder = await coinFindOpenOrder(ctx.env, ctx.userId);
+    if (openOrder && ["AWAITING_RECEIPT", "REJECTED"].indexOf(String(openOrder.status)) >= 0) {
+      await ctx.reply("⏳ شما یک سفارش باز دارید («" + openOrder.orderId + "»).\nپس از واریز " + openOrder.amount + " تومان، تصویر رسید را در همین ربات بفرستید تا بررسی شود.", [
+        [{ id: "coin_order_status", label: "وضعیت سفارش 🧾" }],
+        [{ id: "coin_cancel_order", label: "لغو سفارش 🚫" }]
+      ]);
+      return;
+    }
+  }
+
   if (ctx.buttonId === "anon_profile" || ctx.text === "/profile") {
     const prof = await ctx.kvGet("prof_" + ctx.userId, { chats: 0 });
-    const bal = await coinBalance(ctx.userId);
+    const w = await coinWalletGet(ctx.env, ctx.platform, ctx.userId);
     await ctx.reply(
       "👤 پروفایل ناشناس شما:\n🆔 کد ناشناس: #" + ctx.userId.slice(-5) + "\n💬 تعداد گفتگوها: " + (prof.chats || 0) +
-      "\n💰 موجودی سکه: " + bal +
+      "\n👛 موجودی سکه: " + (w.balance || 0) +
       "\nوضعیت فعلی: " + (myPair ? "در حال گفتگو ✅" : "آزاد ⚪"),
       mainButtons
     );
     return;
   }
 
-  // ============ Stop / disconnect (original behavior preserved) ============
   if (ctx.buttonId === "anon_stop" || ctx.text === "/stop") {
     let queue = await ctx.kvGet("anon_queue", []);
     queue = queue.filter(u => u.userId !== ctx.userId);
@@ -958,253 +885,6 @@ async function handleBotEvent(ctx) {
     return;
   }
 
-  // ============ Wallet menu ============
-  if (ctx.buttonId === "anon_wallet" || ctx.text === "/wallet" || ctx.text === "/balance") {
-    const bal = await coinBalance(ctx.userId);
-    const orders = (await ctx.kvGet("coin_orders", [])).filter(o => o && o.userId === String(ctx.userId));
-    const openOrders = orders.filter(o => ["PENDING", "AWAITING_RECEIPT", "UNDER_REVIEW", "PAID"].includes(o.status));
-    let walletText = "💰 کیف پول سکه شما\n\n🪙 موجودی فعلی: " + bal + " سکه" +
-      "\n💬 هزینه هر گفتگوی جدید: " + (chatCost > 0 ? chatCost + " سکه" : "رایگان") +
-      "\n🧾 تعداد سفارش‌های شما: " + orders.length;
-    if (openOrders.length > 0) {
-      walletText += "\n\n⏳ سفارش‌های در جریان:";
-      openOrders.forEach(o => {
-        walletText += "\n• " + o.id + " | " + (o.pkgName || "") + " | " + (statusFa[o.status] || o.status);
-      });
-    }
-    await ctx.reply(walletText, [
-      [{ id: "anon_buy", label: "خرید سکه 🛒" }],
-      [{ id: "anon_myorders", label: "سفارش‌های من 📦" }, { id: "anon_txs", label: "تاریخچه تراکنش 📜" }],
-      [{ id: "anon_wallet_back", label: "بازگشت به منوی اصلی 🔙" }]
-    ]);
-    return;
-  }
-  if (ctx.buttonId === "anon_wallet_back") {
-    await ctx.reply(welcome, mainButtons);
-    return;
-  }
-
-  // ============ Coin packages list ============
-  if (ctx.buttonId === "anon_buy" || ctx.text === "/buy" || ctx.text === "/coins") {
-    const pkgs = (await coinPackages()).filter(p => p && p.active).sort((a, b) => (a.sort || 0) - (b.sort || 0));
-    if (pkgs.length === 0) {
-      await ctx.reply("در حال حاضر بسته فعال برای خرید وجود ندارد. بعداً مراجعه کنید.", mainButtons);
-      return;
-    }
-    const bal = await coinBalance(ctx.userId);
-    const rows = pkgs.map(p => [{ id: "coinpkg_" + p.id, label: pkgLine(p) }]);
-    await ctx.reply(
-      "🛒 فروشگاه خرید سکه\n\n💰 موجودی شما: " + bal + " سکه\n\nبسته‌های فعال را انتخاب کنید:",
-      rows.concat([[{ id: "anon_wallet_back", label: "بازگشت 🔙" }]])
-    );
-    return;
-  }
-
-  // ============ Package details ============
-  if (ctx.buttonId && ctx.buttonId.startsWith("coinpkg_")) {
-    const pkgId = ctx.buttonId.replace("coinpkg_", "");
-    const pkgs = await coinPackages();
-    const p = pkgs.find(x => x && x.id === pkgId);
-    if (!p || !p.active) {
-      await ctx.reply("⚠️ این بسته در دسترس نیست.", [[{ id: "anon_buy", label: "بسته‌های دیگر 🔙" }]]);
-      return;
-    }
-    const pay = margoCoinPayAmount(p);
-    let detail = "🏷️ " + p.name + "\n\n🪙 تعداد سکه: " + p.coins +
-      "\n💵 قیمت: " + Number(p.price || 0).toLocaleString("fa-IR") + " تومان";
-    if (Number(p.discount || 0) > 0) detail += "\n🎉 تخفیف: " + p.discount + "٪";
-    detail += "\n💳 مبلغ قابل پرداخت: " + pay.toLocaleString("fa-IR") + " تومان";
-    if (p.desc) detail += "\n\n📝 " + p.desc;
-    await ctx.reply(detail, [
-      [{ id: "coinorder_" + p.id, label: "ثبت سفارش و پرداخت ✅" }],
-      [{ id: "anon_buy", label: "بسته‌های دیگر 🔙" }]
-    ]);
-    return;
-  }
-
-  // ============ Create order (unique id + package snapshot) ============
-  if (ctx.buttonId && ctx.buttonId.startsWith("coinorder_")) {
-    const pkgId = ctx.buttonId.replace("coinorder_", "");
-    const pkgs = await coinPackages();
-    const p = pkgs.find(x => x && x.id === pkgId);
-    if (!p || !p.active) {
-      await ctx.reply("⚠️ این بسته در دسترس نیست.", [[{ id: "anon_buy", label: "بسته‌های دیگر 🔙" }]]);
-      return;
-    }
-    const orders = await ctx.kvGet("coin_orders", []);
-    if (openOrderExists(orders, ctx.userId, pkgId)) {
-      const open = orders.find(o => o.userId === String(ctx.userId) && o.packageId === pkgId && ["PENDING", "AWAITING_RECEIPT", "UNDER_REVIEW", "PAID"].includes(o.status));
-      await ctx.reply(
-        "⚠️ شما یک سفارش باز برای این بسته دارید تا از ایجاد سفارش تکراری جلوگیری شود:\n\n🧾 " + open.id + " | " + (statusFa[open.status] || open.status),
-        [[{ id: "coinstatus_" + open.id, label: "مشاهده وضعیت سفارش 📄" }], [{ id: "coinreceipt_" + open.id, label: "ارسال رسید 🧾" }], [{ id: "anon_buy", label: "بسته‌های دیگر 🔙" }]]
-      );
-      return;
-    }
-    const oid = newOrderId(orders);
-    const payAmount = margoCoinPayAmount(p);
-    const ord = {
-      id: oid,
-      userId: String(ctx.userId),
-      chatId: String(ctx.chatId),
-      platform: ctx.platform,
-      packageId: p.id,
-      pkgName: p.name,
-      coins: Math.max(0, Math.round(Number(p.coins || 0))),
-      price: Number(p.price || 0),
-      discountPercent: Number(p.discount || 0),
-      payAmount: payAmount,
-      status: "AWAITING_RECEIPT",
-      createdAt: new Date().toISOString(),
-      charged: false,
-      txId: "",
-      adminBy: "",
-      rejectReason: "",
-      receipts: [],
-      statusHistory: [{ at: new Date().toISOString(), status: "AWAITING_RECEIPT", by: "user:" + ctx.userId, note: "سفارش ایجاد شد" }],
-      userMsgs: []
-    };
-    orders.unshift(ord);
-    await ctx.kvPut("coin_orders", orders.slice(0, 200));
-    const card = String(ctx.config.COIN_PAYMENT_CARD_INFO || "").trim();
-    const holder = String(ctx.config.COIN_PAYMENT_CARD_HOLDER || "").trim();
-    const guide = String(ctx.config.COIN_PAYMENT_GUIDE || "").trim();
-    let payText = "🧾 سفارش شما با موفقیت ثبت شد!\n\n🆔 شناسه سفارش: " + oid +
-      "\n🏷️ بسته: " + p.name + " (" + ord.coins + " سکه)" +
-      "\n💳 مبلغ دقیق قابل پرداخت: " + payAmount.toLocaleString("fa-IR") + " تومان" +
-      "\n📅 تاریخ ثبت: " + new Date(ord.createdAt).toLocaleString("fa-IR");
-    if (card) payText += "\n\n💳 اطلاعات پرداخت (کارت به کارت):\nشماره کارت: " + card;
-    if (holder) payText += "\nنام صاحب حساب: " + holder;
-    if (guide) payText += "\n\n📖 راهنمای پرداخت:\n" + guide;
-    payText += "\n\n⚠️ لطفاً پس از واریز، تصویر رسید را ارسال کنید تا سفارش شما بررسی و تایید شود.";
-    await ctx.reply(payText, [
-      [{ id: "coinreceipt_" + oid, label: "ارسال تصویر رسید 🧾" }],
-      [{ id: "coinstatus_" + oid, label: "مشاهده وضعیت سفارش 📄" }],
-      [{ id: "anon_wallet_back", label: "بازگشت 🔙" }]
-    ]);
-    return;
-  }
-
-  // ============ Start receipt upload for an order ============
-  if (ctx.buttonId && ctx.buttonId.startsWith("coinreceipt_")) {
-    const oid = ctx.buttonId.replace("coinreceipt_", "");
-    const orders = await ctx.kvGet("coin_orders", []);
-    const ord = orders.find(o => o && o.id === oid && o.userId === String(ctx.userId));
-    if (!ord) {
-      await ctx.reply("⚠️ سفارش پیدا نشد.", mainButtons);
-      return;
-    }
-    if (ord.charged || ["CANCELLED", "COMPLETED"].includes(ord.status)) {
-      await ctx.reply("⚠️ این سفارش قابل ارسال رسید نیست (وضعیت: " + (statusFa[ord.status] || ord.status) + ").", mainButtons);
-      return;
-    }
-    await ctx.kvPut("await_coin_receipt_" + ctx.userId, { orderId: oid, at: Date.now() }, 3600);
-    await ctx.reply(
-      "🧾 لطفاً تصویر رسید پرداخت را ارسال کنید.\n\nسفارش: " + oid + "\nمبلغ: " + Number(ord.payAmount || 0).toLocaleString("fa-IR") + " تومان" +
-      "\n\nمی‌توانید چند رسید برای همین سفارش ارسال کنید. پس از پایان، دکمه زیر را بزنید:",
-      [[{ id: "coinreceipt_done", label: "پایان ارسال رسید ✅" }]]
-    );
-    return;
-  }
-
-  // ============ Order details / status ============
-  if (ctx.buttonId && ctx.buttonId.startsWith("coinstatus_")) {
-    const oid = ctx.buttonId.replace("coinstatus_", "");
-    const orders = await ctx.kvGet("coin_orders", []);
-    const ord = orders.find(o => o && o.id === oid && o.userId === String(ctx.userId));
-    if (!ord) {
-      await ctx.reply("⚠️ سفارش پیدا نشد.", mainButtons);
-      return;
-    }
-    let detail = "📄 جزئیات سفارش " + ord.id + "\n\n" +
-      "🏷️ بسته: " + (ord.pkgName || "") + " (" + ord.coins + " سکه)" +
-      "\n💳 مبلغ: " + Number(ord.payAmount || 0).toLocaleString("fa-IR") + " تومان" +
-      "\n📅 تاریخ خرید: " + new Date(ord.createdAt).toLocaleString("fa-IR") +
-      "\n📊 وضعیت: " + (statusFa[ord.status] || ord.status);
-    const rc = Array.isArray(ord.receipts) ? ord.receipts.length : 0;
-    detail += "\n🧾 تعداد رسیدهای ارسالی: " + rc;
-    if (rc > 0) {
-      const last = ord.receipts[rc - 1];
-      detail += "\nآخرین رسید: شماره " + last.n + " در " + new Date(last.at).toLocaleString("fa-IR");
-    }
-    if (ord.status === "REJECTED" && ord.rejectReason) {
-      detail += "\n\n❌ دلیل رد: " + ord.rejectReason;
-    }
-    if (ord.charged && ord.txId) {
-      detail += "\n\n✅ پرداخت تایید و شارژ شد.\n🪙 سکه دریافتی: " + ord.coins + "\n💰 موجودی فعلی: " + (await coinBalance(ctx.userId)) + "\n🧾 شناسه تراکنش: " + ord.txId;
-    }
-    if (Array.isArray(ord.statusHistory) && ord.statusHistory.length > 0) {
-      detail += "\n\n🕘 تاریخچه سفارش:";
-      ord.statusHistory.slice(-5).forEach(h => {
-        detail += "\n• " + new Date(h.at).toLocaleString("fa-IR") + " — " + (statusFa[h.status] || h.status) + (h.note ? " (" + h.note + ")" : "");
-      });
-    }
-    const btns = [];
-    if (!ord.charged && !["CANCELLED", "COMPLETED"].includes(ord.status)) {
-      btns.push([{ id: "coinreceipt_" + ord.id, label: "ارسال رسید جدید 🧾" }]);
-    }
-    if (["PENDING", "AWAITING_RECEIPT", "UNDER_REVIEW"].includes(ord.status)) {
-      btns.push([{ id: "coincancel_" + ord.id, label: "لغو سفارش 🚫" }]);
-    }
-    btns.push([{ id: "anon_wallet", label: "کیف پول من 💰" }]);
-    await ctx.reply(detail, btns);
-    return;
-  }
-
-  // ============ Cancel open order ============
-  if (ctx.buttonId && ctx.buttonId.startsWith("coincancel_")) {
-    const oid = ctx.buttonId.replace("coincancel_", "");
-    const orders = await ctx.kvGet("coin_orders", []);
-    const ord = orders.find(o => o && o.id === oid && o.userId === String(ctx.userId));
-    if (!ord) {
-      await ctx.reply("⚠️ سفارش پیدا نشد.", mainButtons);
-      return;
-    }
-    if (ord.charged || ["COMPLETED", "CANCELLED"].includes(ord.status)) {
-      await ctx.reply("⚠️ این سفارش قابل لغو نیست (وضعیت: " + (statusFa[ord.status] || ord.status) + ").", mainButtons);
-      return;
-    }
-    ord.status = "CANCELLED";
-    pushHistory(ord, "CANCELLED", "user:" + ctx.userId, "لغو توسط کاربر");
-    await ctx.kvPut("coin_orders", orders);
-    await ctx.reply("🚫 سفارش " + oid + " لغو شد. می‌توانید سفارش جدیدی ثبت کنید.", [[{ id: "anon_buy", label: "خرید سکه 🛒" }]]);
-    return;
-  }
-
-  // ============ My orders ============
-  if (ctx.buttonId === "anon_myorders" || ctx.text === "/orders") {
-    const orders = (await ctx.kvGet("coin_orders", [])).filter(o => o && o.userId === String(ctx.userId));
-    if (orders.length === 0) {
-      await ctx.reply("هنوز سفارشی ثبت نکرده‌اید.", [[{ id: "anon_buy", label: "خرید سکه 🛒" }], [{ id: "anon_wallet_back", label: "بازگشت 🔙" }]]);
-      return;
-    }
-    const rows = orders.slice(0, 10).map(o => [{ id: "coinstatus_" + o.id, label: o.id + " | " + (o.pkgName || "") + " | " + (statusFa[o.status] || o.status) }]);
-    await ctx.reply("📦 سفارش‌های شما (روی هر سفارش بزنید تا جزئیات ببینید):", rows.concat([[{ id: "anon_wallet_back", label: "بازگشت 🔙" }]]));
-    return;
-  }
-
-  // ============ Transaction history ============
-  if (ctx.buttonId === "anon_txs" || ctx.text === "/txs") {
-    const txs = (await ctx.kvGet("coin_txs", [])).filter(t => t && String(t.userId) === String(ctx.userId));
-    if (txs.length === 0) {
-      await ctx.reply("هنوز تراکنشی برای کیف پول شما ثبت نشده است.", [[{ id: "anon_buy", label: "خرید سکه 🛒" }], [{ id: "anon_wallet_back", label: "بازگشت 🔙" }]]);
-      return;
-    }
-    let hist = "📜 تاریخچه تراکنش‌های کیف پول شما (۱۰ مورد اخیر):\n";
-    txs.slice(0, 10).forEach(t => {
-      const sign = Number(t.coins || 0) >= 0 ? "+" : "";
-      hist += "\n\n🧾 شناسه: " + t.txId +
-        "\nنوع: " + (txTypeFa[t.type] || t.type) +
-        "\nسکه: " + sign + t.coins +
-        (Number(t.amount || 0) > 0 ? "\nمبلغ پرداخت: " + Number(t.amount).toLocaleString("fa-IR") + " تومان" : "") +
-        (t.orderId ? "\nشماره سفارش: " + t.orderId : "") +
-        "\nتاریخ: " + new Date(t.at).toLocaleString("fa-IR") +
-        "\nوضعیت: " + (t.status === "applied" ? "ثبت شده ✅" : t.status);
-    });
-    await ctx.reply(hist, [[{ id: "anon_wallet", label: "کیف پول من 💰" }], [{ id: "anon_wallet_back", label: "بازگشت 🔙" }]]);
-    return;
-  }
-
-  // ============ Find partner with coin consumption ============
   if (ctx.buttonId === "anon_find" || ctx.buttonId === "anon_next" || ctx.text === "/find" || ctx.text === "/next") {
     if (myPair) {
       await ctx.kvDel("pair_" + ctx.userId);
@@ -1215,39 +895,9 @@ async function handleBotEvent(ctx) {
     let queue = await ctx.kvGet("anon_queue", []);
     queue = queue.filter(u => u.userId !== ctx.userId);
 
-    const chargeForConnection = async function (userId) {
-      if (chatCost <= 0) return { ok: true, balance: await coinBalance(userId) };
-      return await margoCoinSpend(ctx, userId, chatCost, "اتصال چت ناشناس");
-    };
-
-    let candidate = null;
-    if (chatCost <= 0) {
-      candidate = queue.find(u => u.platform === ctx.platform) || queue[0] || null;
-    } else {
-      for (const u of queue) {
-        const uBal = await coinBalance(u.userId);
-        if (uBal >= chatCost) { candidate = u; break; }
-      }
-    }
-
+    const candidate = queue.find(u => u.platform === ctx.platform) || queue[0];
     if (candidate) {
       queue = queue.filter(u => u.userId !== candidate.userId);
-      const cCandidate = await chargeForConnection(candidate.userId);
-      if (!cCandidate.ok) {
-        await ctx.kvPut("anon_queue", queue);
-        await ctx.sendTo(candidate.chatId, "⚠️ موجودی سکه شما برای اتصال به گفتگوی جدید کافی نیست (" + chatCost + " سکه لازم است). لطفاً از بخش «کیف پول و خرید سکه» شارژ کنید تا در صف اتصال قرار بگیرید.", [[{ id: "anon_wallet", label: "کیف پول و خرید سکه 💰" }]]);
-        await ctx.reply("⏳ هم‌صحبت آماده‌ای با موجودی کافی پیدا نشد؛ در حال جستجوی مخاطب ناشناس...", [[{ id: "anon_stop", label: "لغو جستجو ❌" }]]);
-        return;
-      }
-      const cSearcher = await chargeForConnection(ctx.userId);
-      if (!cSearcher.ok) {
-        await margoCoinAdminAdjust(ctx, candidate.userId, chatCost, "بازگشت هزینه اتصال ناموفق", "بازگشت هزینه اتصال ناموفق", "system");
-        queue.push(candidate);
-        await ctx.kvPut("anon_queue", queue);
-        await ctx.reply("❌ موجودی سکه شما برای گفتگوی جدید کافی نیست (" + chatCost + " سکه لازم است). لطفاً اول سکه خریداری کنید:", [[{ id: "anon_buy", label: "خرید سکه 🛒" }], [{ id: "anon_wallet_back", label: "بازگشت 🔙" }]]);
-        return;
-      }
-
       await ctx.kvPut("anon_queue", queue);
       await ctx.kvPut("pair_" + ctx.userId, { partnerId: candidate.userId, partnerChatId: candidate.chatId });
       await ctx.kvPut("pair_" + candidate.userId, { partnerId: ctx.userId, partnerChatId: ctx.chatId });
@@ -1258,29 +908,16 @@ async function handleBotEvent(ctx) {
       await ctx.kvPut("prof_" + candidate.userId, { chats: (p2.chats || 0) + 1 });
 
       const chatControls = [[{ id: "anon_next", label: "نفر بعدی ⏭️" }, { id: "anon_stop", label: "قطع گفتگو ❌" }]];
-      let connectText = "✅ یک مخاطب ناشناس پیدا شد! سلام کن:";
-      if (chatCost > 0) connectText += "\n💰 " + chatCost + " سکه از کیف پول شما کسر شد (موجودی: " + cSearcher.balance + " سکه).";
-      await ctx.reply(connectText, chatControls);
-      let partnerText = "✅ یک مخاطب ناشناس به شما متصل شد! سلام کن:";
-      if (chatCost > 0) partnerText += "\n💰 " + chatCost + " سکه از کیف پول شما کسر شد (موجودی: " + cCandidate.balance + " سکه).";
-      await ctx.sendTo(candidate.chatId, partnerText, chatControls);
+      await ctx.reply("✅ یک مخاطب ناشناس پیدا شد! سلام کن:", chatControls);
+      await ctx.sendTo(candidate.chatId, "✅ یک مخاطب ناشناس به شما متصل شد! سلام کن:", chatControls);
     } else {
       queue.push({ userId: ctx.userId, chatId: ctx.chatId, platform: ctx.platform, joinedAt: Date.now() });
       await ctx.kvPut("anon_queue", queue);
-      let waitText = "⏳ در حال جستجوی مخاطب ناشناس... لطفاً منتظر بمانید.";
-      if (chatCost > 0 && (await coinBalance(ctx.userId)) < chatCost) {
-        waitText += "\n\n⚠️ توجه: برای اتصال به گفتگو به " + chatCost + " سکه نیاز دارید. موجودی فعلی شما " + (await coinBalance(ctx.userId)) + " سکه است؛ از «کیف پول و خرید سکه» شارژ کنید.";
-      }
-      await ctx.reply(waitText, [[{ id: "coin_shop_from_queue", label: "خرید سکه 🛒" }], [{ id: "anon_stop", label: "لغو جستجو ❌" }]]);
+      await ctx.reply("⏳ در حال جستجوی مخاطب ناشناس... لطفاً منتظر بمانید.", [[{ id: "anon_stop", label: "لغو جستجو ❌" }]]);
     }
     return;
   }
-  if (ctx.buttonId === "coin_shop_from_queue") {
-    await ctx.reply("🛒 برای خرید سکه به فروشگاه بروید:", [[{ id: "anon_buy", label: "خرید سکه 🛒" }], [{ id: "anon_stop", label: "لغو جستجو ❌" }]]);
-    return;
-  }
 
-  // ============ Relay messages (original behavior preserved) ============
   if (myPair) {
     if (ctx.fileId) {
       await ctx.sendFileTo(myPair.partnerChatId, ctx.fileId, ctx.fileType, ctx.text || "📎 فایل ناشناس");
@@ -1292,6 +929,7 @@ async function handleBotEvent(ctx) {
   }
 }
 """.trimIndent()
+
 
     private fun groupGuardHandler(): String = """
 async function handleBotEvent(ctx) {

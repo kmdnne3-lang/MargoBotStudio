@@ -153,53 +153,6 @@ data class BotAiUserSummary(
     val usedCount: Int
 )
 
-data class BotCoinPackage(
-    val id: String,
-    val name: String,
-    val coins: Int,
-    val price: Long,
-    val discount: Int = 0,
-    val desc: String = "",
-    val active: Boolean = true,
-    val sort: Int = 1
-)
-
-data class BotCoinReceipt(
-    val n: Int,
-    val fileId: String,
-    val fileType: String,
-    val text: String,
-    val userId: String,
-    val platform: String,
-    val at: String
-)
-
-data class BotCoinOrder(
-    val id: String,
-    val userId: String,
-    val chatId: String,
-    val platform: String,
-    val packageId: String,
-    val pkgName: String,
-    val coins: Int,
-    val price: Long,
-    val discountPercent: Int,
-    val payAmount: Long,
-    val status: String,
-    val createdAt: String,
-    val charged: Boolean,
-    val txId: String,
-    val adminBy: String,
-    val rejectReason: String,
-    val receipts: List<BotCoinReceipt>,
-    val statusHistory: List<String>
-)
-
-data class BotCoinWalletSummary(
-    val userId: String,
-    val balance: Int
-)
-
 data class BotUploadedFile(
     val code: String,
     val fileId: String,

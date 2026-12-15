@@ -7,16 +7,23 @@ pluginManagement {
         includeGroupByRegex("androidx.*")
       }
     }
+    maven { url = uri("https://repo1.maven.org/maven2") }
+    maven { url = uri("https://maven.aliyun.com/repository/central") }
+    maven { url = uri("https://maven.aliyun.com/repository/google") }
+    maven { url = uri("https://maven.aliyun.com/repository/gradle-plugin") }
     gradlePluginPortal()
   }
 }
 
-plugins { id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0" }
+// foojay-resolver removed: JDK 21 toolchain is provided locally (no network toolchain download).
 
 dependencyResolutionManagement {
   repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
   repositories {
     google()
+    maven { url = uri("https://maven.aliyun.com/repository/central") }
+    maven { url = uri("https://repo1.maven.org/maven2") }
+    maven { url = uri("https://maven.aliyun.com/repository/google") }
   }
 }
 

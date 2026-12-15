@@ -17,8 +17,6 @@ import com.example.domain.model.BotAiPlan
 import com.example.domain.model.BotAiUserSummary
 import com.example.domain.model.BotBroadcastUser
 import com.example.domain.model.BotCategory
-import com.example.domain.model.BotCoinOrder
-import com.example.domain.model.BotCoinPackage
 import com.example.domain.model.BotIdentity
 import com.example.domain.model.BotPlatform
 import com.example.domain.model.BotStoreOrder
@@ -82,8 +80,6 @@ data class MargoUiState(
     val aiPlans: List<BotAiPlan> = emptyList(),
     val aiOrders: List<BotAiOrder> = emptyList(),
     val aiUsers: List<BotAiUserSummary> = emptyList(),
-    val coinPackages: List<BotCoinPackage> = emptyList(),
-    val coinOrders: List<BotCoinOrder> = emptyList(),
     val uploadedFiles: List<BotUploadedFile> = emptyList(),
     val resolvedReceiptUrl: String? = null,
     val customRateApiTestOutput: String? = null,
@@ -95,9 +91,11 @@ data class MargoUiState(
 )
 
 class MargoViewModel(application: Application) : AndroidViewModel(application) {
+    private val db = MargoDatabase.getInstance(application)
     private val repository = BotRepository(
         credentialsStore = CredentialsStore(application),
-        botDao = MargoDatabase.getInstance(application).deployedBotDao()
+        botDao = db.deployedBotDao(),
+        adminDao = db.adminDao()
     )
 
     val credentials: StateFlow<CloudflareCredentials> = repository.credentialsFlow
@@ -105,6 +103,12 @@ class MargoViewModel(application: Application) : AndroidViewModel(application) {
 
     val deployedBots: StateFlow<List<DeployedBotEntity>> = repository.deployedBotsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val templateConfigs: StateFlow<List<com.example.data.local.TemplateConfigEntity>> = db.adminDao().observeTemplateConfigs()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val systemSettings: StateFlow<com.example.data.local.SystemSettingsEntity?> = db.adminDao().observeSettings()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     private val _uiState = MutableStateFlow(MargoUiState())
     val uiState: StateFlow<MargoUiState> = _uiState.asStateFlow()
@@ -675,8 +679,6 @@ class MargoViewModel(application: Application) : AndroidViewModel(application) {
                 aiPlans = emptyList(),
                 aiOrders = emptyList(),
                 aiUsers = emptyList(),
-                coinPackages = emptyList(),
-                coinOrders = emptyList(),
                 uploadedFiles = emptyList(),
                 resolvedReceiptUrl = null,
                 customRateApiTestOutput = null,
@@ -805,8 +807,6 @@ class MargoViewModel(application: Application) : AndroidViewModel(application) {
             var aiPlans = emptyList<BotAiPlan>()
             var aiOrders = emptyList<BotAiOrder>()
             var aiUsers = emptyList<BotAiUserSummary>()
-            var coinPackages = emptyList<BotCoinPackage>()
-            var coinOrders = emptyList<BotCoinOrder>()
             var uploadedFiles = emptyList<BotUploadedFile>()
             var tickets = emptyList<BotSupportTicket>()
             var rules = emptyMap<String, String>()
@@ -828,16 +828,6 @@ class MargoViewModel(application: Application) : AndroidViewModel(application) {
                         when (val u = repository.loadAiUsers(nsId)) {
                             is ApiResult.Success -> aiUsers = u.data
                             is ApiResult.Error -> warningMsg = warningMsg ?: u.message
-                        }
-                    }
-                    "anon_chat" -> {
-                        when (val p = repository.loadCoinPackages(nsId)) {
-                            is ApiResult.Success -> coinPackages = p.data
-                            is ApiResult.Error -> warningMsg = p.message
-                        }
-                        when (val o = repository.loadCoinOrders(nsId)) {
-                            is ApiResult.Success -> coinOrders = o.data
-                            is ApiResult.Error -> warningMsg = warningMsg ?: o.message
                         }
                     }
                     "file_uploader" -> {
@@ -884,8 +874,6 @@ class MargoViewModel(application: Application) : AndroidViewModel(application) {
                     aiPlans = aiPlans,
                     aiOrders = aiOrders,
                     aiUsers = aiUsers,
-                    coinPackages = coinPackages,
-                    coinOrders = coinOrders,
                     uploadedFiles = uploadedFiles,
                     supportTickets = tickets,
                     autoRules = rules,
@@ -1199,95 +1187,6 @@ class MargoViewModel(application: Application) : AndroidViewModel(application) {
                             snackbarMessage = res.data
                         )
                     }
-                }
-                is ApiResult.Error -> _uiState.update {
-                    it.copy(isManagingContent = false, contentStatusMessage = "❌ ${res.message}")
-                }
-            }
-        }
-    }
-
-    fun approveOrRejectCoinOrder(bot: DeployedBotEntity, orderId: String, approve: Boolean, rejectReason: String = "") {
-        viewModelScope.launch {
-            _uiState.update { it.copy(isManagingContent = true) }
-            when (val res = repository.approveOrRejectCoinOrder(bot, orderId, approve, rejectReason)) {
-                is ApiResult.Success -> {
-                    val nsId = bot.kvNamespaceId.ifBlank {
-                        (repository.ensureKvNamespaceForBot(bot) as? ApiResult.Success)?.data.orEmpty()
-                    }
-                    val nextOrders = if (nsId.isNotBlank()) (repository.loadCoinOrders(nsId) as? ApiResult.Success)?.data ?: _uiState.value.coinOrders else _uiState.value.coinOrders
-                    _uiState.update {
-                        it.copy(
-                            isManagingContent = false,
-                            coinOrders = nextOrders,
-                            contentStatusMessage = "✅ ${res.data}",
-                            snackbarMessage = res.data
-                        )
-                    }
-                }
-                is ApiResult.Error -> _uiState.update {
-                    it.copy(isManagingContent = false, contentStatusMessage = "❌ ${res.message}")
-                }
-            }
-        }
-    }
-
-    fun requestCoinReceiptRetry(bot: DeployedBotEntity, orderId: String) {
-        viewModelScope.launch {
-            _uiState.update { it.copy(isManagingContent = true) }
-            when (val res = repository.requestCoinReceiptRetry(bot, orderId)) {
-                is ApiResult.Success -> {
-                    val nsId = bot.kvNamespaceId.ifBlank {
-                        (repository.ensureKvNamespaceForBot(bot) as? ApiResult.Success)?.data.orEmpty()
-                    }
-                    val nextOrders = if (nsId.isNotBlank()) (repository.loadCoinOrders(nsId) as? ApiResult.Success)?.data ?: _uiState.value.coinOrders else _uiState.value.coinOrders
-                    _uiState.update {
-                        it.copy(
-                            isManagingContent = false,
-                            coinOrders = nextOrders,
-                            contentStatusMessage = "✅ ${res.data}",
-                            snackbarMessage = res.data
-                        )
-                    }
-                }
-                is ApiResult.Error -> _uiState.update {
-                    it.copy(isManagingContent = false, contentStatusMessage = "❌ ${res.message}")
-                }
-            }
-        }
-    }
-
-    fun sendCoinOrderUserMessage(bot: DeployedBotEntity, orderId: String, messageText: String) {
-        viewModelScope.launch {
-            _uiState.update { it.copy(isManagingContent = true) }
-            when (val res = repository.sendCoinOrderUserMessage(bot, orderId, messageText)) {
-                is ApiResult.Success -> _uiState.update {
-                    it.copy(
-                        isManagingContent = false,
-                        contentStatusMessage = "✅ ${res.data}",
-                        snackbarMessage = res.data
-                    )
-                }
-                is ApiResult.Error -> _uiState.update {
-                    it.copy(isManagingContent = false, contentStatusMessage = "❌ ${res.message}")
-                }
-            }
-        }
-    }
-
-    fun saveCoinPackages(bot: DeployedBotEntity, packages: List<BotCoinPackage>) {
-        viewModelScope.launch {
-            _uiState.update { it.copy(isManagingContent = true) }
-            val nsRes = repository.ensureKvNamespaceForBot(bot)
-            val nsId = (nsRes as? ApiResult.Success)?.data ?: bot.kvNamespaceId
-            when (val res = repository.saveCoinPackages(nsId, packages)) {
-                is ApiResult.Success -> _uiState.update {
-                    it.copy(
-                        isManagingContent = false,
-                        coinPackages = packages,
-                        contentStatusMessage = "✅ بسته‌های سکه ذخیره شد (${packages.size} بسته).",
-                        snackbarMessage = "بسته‌های سکه ذخیره شد."
-                    )
                 }
                 is ApiResult.Error -> _uiState.update {
                     it.copy(isManagingContent = false, contentStatusMessage = "❌ ${res.message}")

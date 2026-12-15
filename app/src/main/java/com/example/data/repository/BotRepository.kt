@@ -1,9 +1,12 @@
 package com.example.data.repository
 
+import com.example.data.local.AdminDao
 import com.example.data.local.CloudflareCredentials
 import com.example.data.local.CredentialsStore
 import com.example.data.local.DeployedBotDao
 import com.example.data.local.DeployedBotEntity
+import com.example.data.local.SystemLogEntity
+import com.example.data.local.SystemNotificationEntity
 import com.example.data.network.CloudflareApiClient
 import com.example.data.network.RubikaBotApiClient
 import com.example.data.network.TelegramBotApiClient
@@ -13,9 +16,6 @@ import com.example.domain.model.BotAiOrder
 import com.example.domain.model.BotAiPlan
 import com.example.domain.model.BotAiUserSummary
 import com.example.domain.model.BotBroadcastUser
-import com.example.domain.model.BotCoinOrder
-import com.example.domain.model.BotCoinPackage
-import com.example.domain.model.BotCoinReceipt
 import com.example.domain.model.BotIdentity
 import com.example.domain.model.BotPlatform
 import com.example.domain.model.BotStoreOrder
@@ -69,7 +69,8 @@ class BotRepository(
     private val botDao: DeployedBotDao,
     val cloudflareApi: CloudflareApiClient = CloudflareApiClient(),
     val telegramApi: TelegramBotApiClient = TelegramBotApiClient(),
-    val rubikaApi: RubikaBotApiClient = RubikaBotApiClient()
+    val rubikaApi: RubikaBotApiClient = RubikaBotApiClient(),
+    private val adminDao: AdminDao? = null
 ) {
     val credentialsFlow: Flow<CloudflareCredentials> = credentialsStore.credentialsFlow
     val deployedBotsFlow: Flow<List<DeployedBotEntity>> = botDao.observeAll()
@@ -176,6 +177,59 @@ class BotRepository(
                 success = false,
                 summaryMessage = "اطلاعات اتصال کلادفلر کامل نیست."
             )
+        }
+
+        // Enforce central admin policies for new deployments
+        if (adminDao != null && request.existingId == null) {
+            val sysSettings = adminDao.getSettings()
+            if (sysSettings?.maintenanceMode == true) {
+                return DeployBotOutcome(
+                    bot = null,
+                    steps = listOf(DeploymentStepResult("بررسی وضعیت سیستم", false, "سیستم در حالت تعمیرات است و ساخت ربات جدید موقتاً متوقف شده است.")),
+                    success = false,
+                    summaryMessage = "حالت تعمیرات فعال است."
+                )
+            }
+            val allBots = deployedBotsFlow.first()
+            if (sysSettings != null && allBots.size >= sysSettings.defaultBotLimit) {
+                return DeployBotOutcome(
+                    bot = null,
+                    steps = listOf(DeploymentStepResult("سقف مجاز ربات‌ها", false, "حداکثر تعداد ربات مجاز (${sysSettings.defaultBotLimit}) پر شده است.")),
+                    success = false,
+                    summaryMessage = "سقف ساخت ربات سیستم تکمیل شده است."
+                )
+            }
+            val tplCfg = adminDao.getTemplateConfig(request.templateId)
+            if (tplCfg != null) {
+                if (tplCfg.isArchived || !tplCfg.isEnabled) {
+                    return DeployBotOutcome(
+                        bot = null,
+                        steps = listOf(DeploymentStepResult("وضعیت قالب", false, "این قالب توسط مدیر غیرفعال یا آرشیو شده است.")),
+                        success = false,
+                        summaryMessage = "قالب انتخاب‌شده غیرفعال است."
+                    )
+                }
+                if (tplCfg.usageLimit > 0 && allBots.count { it.templateId == request.templateId } >= tplCfg.usageLimit) {
+                    return DeployBotOutcome(
+                        bot = null,
+                        steps = listOf(DeploymentStepResult("محدودیت استفاده قالب", false, "ظرفیت ساخت ربات با این قالب (${tplCfg.usageLimit}) تکمیل شده است.")),
+                        success = false,
+                        summaryMessage = "ظرفیت استفاده از این قالب تکمیل شده است."
+                    )
+                }
+            }
+            val ownerId = request.adminChatId.split(",").firstOrNull()?.trim().orEmpty()
+            if (ownerId.isNotBlank()) {
+                val ownerUser = adminDao.getUser(ownerId)
+                if (ownerUser?.isBanned == true) {
+                    return DeployBotOutcome(
+                        bot = null,
+                        steps = listOf(DeploymentStepResult("بررسی دسترسی کاربر", false, "حساب مالک مسدود شده است.")),
+                        success = false,
+                        summaryMessage = "کاربر مالک مسدود است."
+                    )
+                }
+            }
         }
 
         val needsTg = request.platform == BotPlatform.TELEGRAM || request.platform == BotPlatform.DUAL
@@ -467,6 +521,30 @@ class BotRepository(
             isActive = allWebhooksOk
         )
         botDao.upsert(entity)
+        if (adminDao != null) {
+            adminDao.insertNotification(
+                SystemNotificationEntity(
+                    id = "ntf_${UUID.randomUUID().toString().take(8)}",
+                    type = if (request.existingId == null) "BOT_CREATED" else "ADMIN_CHANGE",
+                    title = if (request.existingId == null) "ربات جدید ساخته شد" else "ربات بروزرسانی شد",
+                    message = "ربات «${entity.displayName}» با قالب ${entity.templateId} روی ${entity.workerName} مستقر شد.",
+                    severity = if (allWebhooksOk) "INFO" else "WARN",
+                    relatedId = entity.id
+                )
+            )
+            adminDao.insertLog(
+                SystemLogEntity(
+                    id = "log_${UUID.randomUUID().toString().take(8)}",
+                    category = "BOT",
+                    severity = if (allWebhooksOk) "INFO" else "WARN",
+                    botId = entity.id,
+                    botName = entity.displayName,
+                    source = "deploy_bot",
+                    message = if (allWebhooksOk) "استقرار موفق ربات روی کلادفلر" else "استقرار انجام شد اما ثبت وب‌هوک خطا داشت",
+                    createdAt = System.currentTimeMillis()
+                )
+            )
+        }
 
         return DeployBotOutcome(
             bot = entity,
@@ -826,13 +904,11 @@ class BotRepository(
         val creds = credentialsFlow.first()
         if (!creds.isVerified || creds.apiToken.isBlank() || creds.accountId.isBlank()) return 0
         val bots = deployedBotsFlow.first()
-        val probeScript = BotTemplateCatalog.generateWorkerScript("custom_worker", "probe")
-        val currentMarker = Regex("MARGO_RT_VER=\\d+").find(probeScript)?.value ?: "MARGO_RT_VER=6"
         val outdated = bots.filter {
             it.isActive &&
                 it.templateId != "custom_worker" &&
                 it.workerName.isNotBlank() &&
-                !it.workerScript.contains(currentMarker)
+                !it.workerScript.contains("MARGO_RT_VER=5")
         }.take(10)
         if (outdated.isEmpty()) return 0
 
@@ -1545,365 +1621,6 @@ class BotRepository(
         writeKvValue(nsId, "ai_users_list", nextList.toString())
         return ApiResult.Success("اعتبار کاربر $userId به $nextCredits پیام بروزرسانی شد.")
     }
-
-    // ================= Coin Economy (anon chat) =================
-
-    /** Authoritative coin balance derived from the ledger with UNIQUE txId dedupe (mirrors the Worker runtime). */
-    private fun coinLedgerBalance(arr: JSONArray, userId: String): Int {
-        val seen = mutableSetOf<String>()
-        var bal = 0L
-        for (i in 0 until arr.length()) {
-            val t = arr.optJSONObject(i) ?: continue
-            if (t.optString("status", "applied") == "reversed") continue
-            val txId = t.optString("txId")
-            if (txId.isBlank() || !seen.add(txId)) continue
-            if (t.optString("userId") != userId) continue
-            bal += t.optLong("coins", 0L)
-        }
-        return bal.coerceAtLeast(0L).toInt()
-    }
-
-    suspend fun loadCoinPackages(namespaceId: String): ApiResult<List<BotCoinPackage>> {
-        return when (val res = readKvValue(namespaceId, "coin_packages")) {
-            is ApiResult.Error -> if (res.code == 404) ApiResult.Success(emptyList()) else res
-            is ApiResult.Success -> {
-                val list = runCatching {
-                    val arr = JSONArray(res.data.value)
-                    buildList {
-                        for (i in 0 until arr.length()) {
-                            val p = arr.optJSONObject(i) ?: continue
-                            add(
-                                BotCoinPackage(
-                                    id = p.optString("id"),
-                                    name = p.optString("name"),
-                                    coins = p.optInt("coins", 0),
-                                    price = p.optLong("price", 0L),
-                                    discount = p.optInt("discount", 0),
-                                    desc = p.optString("desc"),
-                                    active = p.optBoolean("active", true),
-                                    sort = p.optInt("sort", 1)
-                                )
-                            )
-                        }
-                    }
-                }.getOrDefault(emptyList())
-                ApiResult.Success(list)
-            }
-        }
-    }
-
-    suspend fun saveCoinPackages(namespaceId: String, packages: List<BotCoinPackage>): ApiResult<Unit> {
-        val arr = JSONArray()
-        packages.forEachIndexed { index, p ->
-            arr.put(
-                JSONObject()
-                    .put("id", p.id)
-                    .put("name", p.name)
-                    .put("coins", p.coins)
-                    .put("price", p.price)
-                    .put("discount", p.discount)
-                    .put("desc", p.desc)
-                    .put("active", p.active)
-                    .put("sort", if (p.sort > 0) p.sort else index + 1)
-            )
-        }
-        return writeKvValue(namespaceId, "coin_packages", arr.toString())
-    }
-
-    suspend fun loadCoinOrders(namespaceId: String): ApiResult<List<BotCoinOrder>> {
-        return when (val res = readKvValue(namespaceId, "coin_orders")) {
-            is ApiResult.Error -> if (res.code == 404) ApiResult.Success(emptyList()) else res
-            is ApiResult.Success -> {
-                val list = runCatching {
-                    val arr = JSONArray(res.data.value)
-                    buildList {
-                        for (i in 0 until arr.length()) {
-                            val o = arr.optJSONObject(i) ?: continue
-                            val receipts = buildList {
-                                val rArr = o.optJSONArray("receipts")
-                                if (rArr != null) {
-                                    for (j in 0 until rArr.length()) {
-                                        val r = rArr.optJSONObject(j) ?: continue
-                                        add(
-                                            BotCoinReceipt(
-                                                n = r.optInt("n", j + 1),
-                                                fileId = r.optString("fileId"),
-                                                fileType = r.optString("fileType", "photo"),
-                                                text = r.optString("text"),
-                                                userId = r.optString("userId"),
-                                                platform = r.optString("platform", o.optString("platform")),
-                                                at = r.optString("at")
-                                            )
-                                        )
-                                    }
-                                }
-                            }
-                            val history = buildList {
-                                val hArr = o.optJSONArray("statusHistory")
-                                if (hArr != null) {
-                                    for (j in 0 until hArr.length()) {
-                                        val h = hArr.optJSONObject(j) ?: continue
-                                        add(
-                                            h.optString("at") + " — " + h.optString("status") +
-                                                (if (h.optString("note").isNotBlank()) " (" + h.optString("note") + ")" else "")
-                                        )
-                                    }
-                                }
-                            }
-                            add(
-                                BotCoinOrder(
-                                    id = o.optString("id"),
-                                    userId = o.optString("userId"),
-                                    chatId = o.optString("chatId"),
-                                    platform = o.optString("platform"),
-                                    packageId = o.optString("packageId"),
-                                    pkgName = o.optString("pkgName"),
-                                    coins = o.optInt("coins", 0),
-                                    price = o.optLong("price", 0L),
-                                    discountPercent = o.optInt("discountPercent", 0),
-                                    payAmount = o.optLong("payAmount", 0L),
-                                    status = o.optString("status", "PENDING"),
-                                    createdAt = o.optString("createdAt"),
-                                    charged = o.optBoolean("charged", false),
-                                    txId = o.optString("txId"),
-                                    adminBy = o.optString("adminBy"),
-                                    rejectReason = o.optString("rejectReason"),
-                                    receipts = receipts,
-                                    statusHistory = history
-                                )
-                            )
-                        }
-                    }
-                }.getOrDefault(emptyList())
-                ApiResult.Success(list)
-            }
-        }
-    }
-
-    /** Approve (charge wallet once via ledger UNIQUE txId) or reject (with reason) a coin purchase order from the admin panel. */
-    suspend fun approveOrRejectCoinOrder(
-        bot: DeployedBotEntity,
-        orderId: String,
-        approve: Boolean,
-        rejectReason: String = ""
-    ): ApiResult<String> {
-        val nsRes = ensureKvNamespaceForBot(bot)
-        if (nsRes is ApiResult.Error) return nsRes
-        val nsId = (nsRes as ApiResult.Success).data
-        val rawRes = readKvValue(nsId, "coin_orders")
-        if (rawRes is ApiResult.Error) return rawRes
-        val arr = JSONArray((rawRes as ApiResult.Success).data.value)
-        var targetIdx = -1
-        var targetObj: JSONObject? = null
-        for (i in 0 until arr.length()) {
-            val o = arr.optJSONObject(i) ?: continue
-            if (o.optString("id") == orderId) {
-                targetIdx = i
-                targetObj = o
-                break
-            }
-        }
-        val ord = targetObj ?: return ApiResult.Error("سفارش سکه $orderId یافت نشد.")
-        val userId = ord.optString("userId")
-        val chatId = ord.optString("chatId", userId)
-        val platformStr = ord.optString("platform")
-        val pkgName = ord.optString("pkgName")
-        val coins = ord.optInt("coins", 0)
-        val payAmount = ord.optLong("payAmount", 0L)
-        val history = ord.optJSONArray("statusHistory") ?: JSONArray()
-        val now = java.time.Instant.now().toString()
-
-        if (!approve) {
-            if (ord.optBoolean("charged", false)) {
-                return ApiResult.Error("سفارش $orderId قبلاً شارژ و تکمیل شده است و قابل رد کردن نیست.")
-            }
-            ord.put("status", "REJECTED")
-            ord.put("rejectReason", rejectReason.ifBlank { "رسید ارسالی تایید نشد" })
-            history.put(
-                JSONObject()
-                    .put("at", now)
-                    .put("status", "REJECTED")
-                    .put("by", "panel")
-                    .put("note", ord.optString("rejectReason"))
-            )
-            ord.put("statusHistory", history)
-            val saveRes = writeKvValue(nsId, "coin_orders", arr.toString())
-            if (saveRes is ApiResult.Error) return saveRes
-            if (chatId.isNotBlank()) {
-                sendBotMessage(
-                    bot,
-                    if (platformStr.equals("rubika", true)) BotPlatform.RUBIKA else BotPlatform.TELEGRAM,
-                    chatId,
-                    "❌ رسید پرداخت سفارش $orderId تایید نشد.\nدلیل: " + ord.optString("rejectReason") +
-                        "\n\nدر صورت تمایل می‌توانید تصویر رسید جدید را برای همین سفارش ارسال کنید."
-                )
-            }
-            return ApiResult.Success("سفارش $orderId رد شد و به کاربر اطلاع داده شد.")
-        }
-
-        // Approve path — one-time charge enforced via ledger UNIQUE txId
-        if (ord.optBoolean("charged", false)) {
-            return ApiResult.Error("سفارش $orderId قبلاً شارژ شده است (شارژ مجدد انجام نشد).")
-        }
-        val txRes = readKvValue(nsId, "coin_txs")
-        if (txRes is ApiResult.Error) return txRes
-        val txArr = JSONArray((txRes as ApiResult.Success).data.value)
-        val txId = "TX-$orderId"
-        for (i in 0 until txArr.length()) {
-            val t = txArr.optJSONObject(i) ?: continue
-            if (t.optString("txId") == txId) {
-                return ApiResult.Error("تراکنش $txId قبلاً در دفتر ثبت شده است؛ شارژ مجدد انجام نشد.")
-            }
-        }
-        val newBalance = coinLedgerBalance(txArr, userId) + coins
-        txArr.put(
-            JSONObject()
-                .put("txId", txId)
-                .put("type", "PURCHASE")
-                .put("userId", userId)
-                .put("coins", coins)
-                .put("amount", payAmount)
-                .put("orderId", orderId)
-                .put("note", "خرید «$pkgName» از پنل مدیریت")
-                .put("at", now)
-                .put("by", "panel")
-                .put("status", "applied")
-        )
-        val saveTx = writeKvValue(nsId, "coin_txs", txArr.toString())
-        if (saveTx is ApiResult.Error) return saveTx
-        writeKvValue(
-            nsId,
-            "coin_wallet_$userId",
-            JSONObject()
-                .put("balance", newBalance)
-                .put("lastTxId", txId)
-                .put("updatedAt", now)
-                .toString()
-        )
-        ord.put("charged", true)
-        ord.put("status", "COMPLETED")
-        ord.put("txId", txId)
-        ord.put("adminBy", "panel")
-        ord.put("adminAt", now)
-        history.put(
-            JSONObject()
-                .put("at", now)
-                .put("status", "COMPLETED")
-                .put("by", "panel")
-                .put("note", "پرداخت تایید و کیف پول شارژ شد")
-        )
-        ord.put("statusHistory", history)
-        val saveOrd = writeKvValue(nsId, "coin_orders", arr.toString())
-        if (saveOrd is ApiResult.Error) return saveOrd
-
-        if (chatId.isNotBlank()) {
-            sendBotMessage(
-                bot,
-                if (platformStr.equals("rubika", true)) BotPlatform.RUBIKA else BotPlatform.TELEGRAM,
-                chatId,
-                "پرداخت شما با موفقیت تأیید شد.\n\nبسته خریداری‌شده: $pkgName" +
-                    "\n\nسکه دریافتی: ${coins.toPersianDigits()} سکه" +
-                    "\n\nموجودی فعلی: ${newBalance.toPersianDigits()} سکه" +
-                    "\n\nسفارش شما با موفقیت تکمیل شد."
-            )
-        }
-        return ApiResult.Success("سفارش $orderId تایید و $coins سکه به کیف پول کاربر اضافه شد (موجودی: $newBalance).")
-    }
-
-    /** Ask the user to send a new receipt for an open order (order stays the same, no new order). */
-    suspend fun requestCoinReceiptRetry(bot: DeployedBotEntity, orderId: String): ApiResult<String> {
-        val nsRes = ensureKvNamespaceForBot(bot)
-        if (nsRes is ApiResult.Error) return nsRes
-        val nsId = (nsRes as ApiResult.Success).data
-        val rawRes = readKvValue(nsId, "coin_orders")
-        if (rawRes is ApiResult.Error) return rawRes
-        val arr = JSONArray((rawRes as ApiResult.Success).data.value)
-        var targetObj: JSONObject? = null
-        for (i in 0 until arr.length()) {
-            val o = arr.optJSONObject(i) ?: continue
-            if (o.optString("id") == orderId) {
-                targetObj = o
-                break
-            }
-        }
-        val ord = targetObj ?: return ApiResult.Error("سفارش سکه $orderId یافت نشد.")
-        if (ord.optBoolean("charged", false)) {
-            return ApiResult.Error("سفارش $orderId تکمیل شده و نیازی به رسید جدید ندارد.")
-        }
-        val now = java.time.Instant.now().toString()
-        ord.put("status", "AWAITING_RECEIPT")
-        val history = ord.optJSONArray("statusHistory") ?: JSONArray()
-        history.put(
-            JSONObject()
-                .put("at", now)
-                .put("status", "AWAITING_RECEIPT")
-                .put("by", "panel")
-                .put("note", "درخواست ارسال رسید جدید توسط مدیر")
-        )
-        ord.put("statusHistory", history)
-        val saveRes = writeKvValue(nsId, "coin_orders", arr.toString())
-        if (saveRes is ApiResult.Error) return saveRes
-        val chatId = ord.optString("chatId", ord.optString("userId"))
-        val platformStr = ord.optString("platform")
-        if (chatId.isNotBlank()) {
-            sendBotMessage(
-                bot,
-                if (platformStr.equals("rubika", true)) BotPlatform.RUBIKA else BotPlatform.TELEGRAM,
-                chatId,
-                "🧾 مدیریت از شما درخواست ارسال رسید جدید برای سفارش $orderId کرده است.\nلطفاً تصویر رسید پرداخت را در ربات ارسال کنید تا سفارش شما بررسی شود."
-            )
-        }
-        return ApiResult.Success("برای سفارش $orderId درخواست رسید جدید ثبت و به کاربر اطلاع داده شد.")
-    }
-
-    /** Send a direct message to the buyer of a coin order from the admin panel (delivery status is logged on the order). */
-    suspend fun sendCoinOrderUserMessage(bot: DeployedBotEntity, orderId: String, messageText: String): ApiResult<String> {
-        if (messageText.isBlank()) return ApiResult.Error("متن پیام خالی است.")
-        val nsRes = ensureKvNamespaceForBot(bot)
-        if (nsRes is ApiResult.Error) return nsRes
-        val nsId = (nsRes as ApiResult.Success).data
-        val rawRes = readKvValue(nsId, "coin_orders")
-        if (rawRes is ApiResult.Error) return rawRes
-        val arr = JSONArray((rawRes as ApiResult.Success).data.value)
-        var targetObj: JSONObject? = null
-        for (i in 0 until arr.length()) {
-            val o = arr.optJSONObject(i) ?: continue
-            if (o.optString("id") == orderId) {
-                targetObj = o
-                break
-            }
-        }
-        val ord = targetObj ?: return ApiResult.Error("سفارش سکه $orderId یافت نشد.")
-        val chatId = ord.optString("chatId", ord.optString("userId"))
-        val platformStr = ord.optString("platform")
-        if (chatId.isBlank()) return ApiResult.Error("شناسه چت کاربر روی سفارش ثبت نشده است.")
-        val sendRes = sendBotMessage(
-            bot,
-            if (platformStr.equals("rubika", true)) BotPlatform.RUBIKA else BotPlatform.TELEGRAM,
-            chatId,
-            "📨 پیام مدیریت:\n\n$messageText"
-        )
-        val delivered = sendRes is ApiResult.Success
-        val msgs = ord.optJSONArray("userMsgs") ?: JSONArray()
-        msgs.put(
-            JSONObject()
-                .put("at", java.time.Instant.now().toString())
-                .put("by", "panel")
-                .put("text", messageText.take(200))
-                .put("delivered", delivered)
-        )
-        ord.put("userMsgs", msgs)
-        writeKvValue(nsId, "coin_orders", arr.toString())
-        return if (delivered) {
-            ApiResult.Success("پیام برای کاربر سفارش $orderId ارسال شد.")
-        } else {
-            ApiResult.Error("ارسال پیام ناموفق بود: " + (sendRes as ApiResult.Error).message)
-        }
-    }
-
-    private fun Int.toPersianDigits(): String = toString().map { ch ->
-        if (ch in '0'..'9') ('۰' + (ch - '0')) else ch
-    }.joinToString("")
 
     suspend fun loadUploadedFiles(namespaceId: String): ApiResult<List<BotUploadedFile>> {
         return when (val res = readKvValue(namespaceId, "uploaded_files_list")) {

@@ -77,11 +77,6 @@ fun BotContentManagerTab(
     onDeleteAiPlan: (String) -> Unit,
     onApproveAiOrder: (String, Boolean) -> Unit,
     onGrantAiCredits: (String, Int, Int, Boolean) -> Unit,
-    onApproveCoinOrder: (String) -> Unit,
-    onRejectCoinOrder: (String, String) -> Unit,
-    onRequestCoinReceipt: (String) -> Unit,
-    onSendCoinUserMessage: (String, String) -> Unit,
-    onSaveCoinPackages: (List<com.example.domain.model.BotCoinPackage>) -> Unit,
     onDeleteUploadedFile: (String) -> Unit,
     onInspectReceipt: (String, String) -> Unit,
     onClearReceiptUrl: () -> Unit,
@@ -172,22 +167,6 @@ fun BotContentManagerTab(
                     onDeleteAiPlan = onDeleteAiPlan,
                     onApproveAiOrder = onApproveAiOrder,
                     onGrantAiCredits = onGrantAiCredits,
-                    onInspectReceipt = onInspectReceipt
-                )
-            }
-        }
-
-        // Template-specific manager: Anonymous Chat — Coin Purchase System
-        if (bot.templateId == "anon_chat") {
-            item {
-                AnonChatCoinManagerPanel(
-                    bot = bot,
-                    uiState = uiState,
-                    onApproveCoinOrder = onApproveCoinOrder,
-                    onRejectCoinOrder = onRejectCoinOrder,
-                    onRequestCoinReceipt = onRequestCoinReceipt,
-                    onSendCoinUserMessage = onSendCoinUserMessage,
-                    onSaveCoinPackages = onSaveCoinPackages,
                     onInspectReceipt = onInspectReceipt
                 )
             }
