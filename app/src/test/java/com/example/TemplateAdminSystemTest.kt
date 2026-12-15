@@ -66,18 +66,18 @@ class TemplateAdminSystemTest {
     }
 
     @Test
-    fun `all 15 templates have unique numbered specs namespaces and domain-specific menus`() {
+    fun `all 16 templates have unique numbered specs namespaces and domain-specific menus`() {
         val catalogIds = BotTemplateCatalog.allTemplates.map { it.id }.toSet()
         val specs = TemplateRegistry.specs
-        assertEquals(15, catalogIds.size)
-        assertEquals(15, specs.size)
+        assertEquals(16, catalogIds.size)
+        assertEquals(16, specs.size)
         assertEquals(catalogIds, specs.map { it.templateId }.toSet())
 
         val numbers = specs.map { it.number }.toSet()
-        assertEquals((1..15).toSet(), numbers)
+        assertEquals((1..16).toSet(), numbers)
 
         val namespaces = specs.map { it.namespacePrefix }.toSet()
-        assertEquals(15, namespaces.size)
+        assertEquals(16, namespaces.size)
         specs.forEach { sp ->
             val expectedPrefix = "margo:template:${sp.number.toString().padStart(2, '0')}:"
             assertEquals(expectedPrefix, sp.namespacePrefix)

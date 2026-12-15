@@ -22,7 +22,9 @@ import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
@@ -54,8 +56,10 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.example.data.local.CloudflareCredentials
+import com.example.ui.components.LtrCopyableBox
 import com.example.ui.theme.CloudflareOrange
 import com.example.ui.theme.JetBrainsMonoFamily
+import com.example.ui.theme.RubikaEmerald
 import com.example.ui.theme.SuccessGreen
 import com.example.ui.viewmodel.MargoUiState
 
@@ -67,12 +71,14 @@ fun SettingsScreen(
     onFetchAccounts: (token: String) -> Unit,
     onDisconnect: () -> Unit,
     onToggleTheme: (Boolean) -> Unit,
+    onToggleAutoBridge: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var tokenInput by remember(credentials.apiToken) { mutableStateOf(credentials.apiToken) }
     var accountIdInput by remember(credentials.accountId) { mutableStateOf(credentials.accountId) }
     var subdomainInput by remember(credentials.workersSubdomain) { mutableStateOf(credentials.workersSubdomain) }
     var showToken by remember { mutableStateOf(false) }
+    var githubUsername by remember { mutableStateOf("") }
 
     LaunchedEffect(credentials) {
         if (tokenInput.isBlank() && credentials.apiToken.isNotBlank()) tokenInput = credentials.apiToken
@@ -308,6 +314,43 @@ fun SettingsScreen(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                 ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Rounded.Sync, contentDescription = null, tint = RubikaEmerald)
+                            Column {
+                                Text("پل زنده خودکار و دائم روبیکا", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    "تمام ربات‌های روبیکا به‌صورت خودکار و مداوم در پس‌زمینه آنلاین می‌مانند و بدون قطعی پاسخ می‌دهند.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = credentials.autoRubikaBridge,
+                            onCheckedChange = onToggleAutoBridge,
+                            modifier = Modifier.testTag("settings_auto_bridge_switch")
+                        )
+                    }
+                }
+            }
+
+            item {
+                Card(
+                    shape = MaterialTheme.shapes.medium,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                ) {
                     Column(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -334,6 +377,64 @@ fun SettingsScreen(
                             text = "۳. ساخت ربات تلگرام:\nاز @BotFather تلگرام دستور /newbot را بزنید و توکن را در بخش ساخت ربات وارد کنید.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            item {
+                val cleanUser = githubUsername.trim().ifBlank { "USERNAME" }
+                val directApkUrl = "https://github.com/$cleanUser/margo-bot-builder/releases/latest/download/margo-bot-builder-debug.apk"
+                val gitCommands = "git init && git add . && git commit -m \"Initial Margo Bot Builder\" && git branch -M main && git remote add origin https://github.com/$cleanUser/margo-bot-builder.git && git push -u origin main"
+
+                Card(
+                    shape = MaterialTheme.shapes.medium,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, RubikaEmerald.copy(alpha = 0.45f))
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Rounded.Download, contentDescription = null, tint = RubikaEmerald)
+                            Text(
+                                text = "انتشار گیت‌هاب و لینک دانلود APK",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                        }
+
+                        Text(
+                            text = "نام کاربری گیت‌هاب خود را وارد کنید تا لینک دانلود مستقیم فایل margo-bot-builder-debug.apk و دستورات ارسال به مخزن margo-bot-builder آماده شود.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                            OutlinedTextField(
+                                value = githubUsername,
+                                onValueChange = { githubUsername = it },
+                                label = { Text("GitHub Username") },
+                                placeholder = { Text("مثلاً ali-dev") },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("github_username_input")
+                            )
+                        }
+
+                        LtrCopyableBox(
+                            label = "لینک دانلود مستقیم آخرین APK (پس از Push)",
+                            value = directApkUrl,
+                            modifier = Modifier.testTag("github_apk_url_box")
+                        )
+
+                        LtrCopyableBox(
+                            label = "دستور ارسال ZIP به مخزن margo-bot-builder",
+                            value = gitCommands
                         )
                     }
                 }

@@ -217,6 +217,14 @@ object TemplateRegistry {
                 TemplatePanelTab.DASHBOARD, TemplatePanelTab.MARKET_ASSETS, TemplatePanelTab.MARKET_TOOLS,
                 TemplatePanelTab.USERS, TemplatePanelTab.MESSAGES, TemplatePanelTab.SETTINGS, TemplatePanelTab.REPORTS
             )
+        ),
+        TemplateSpec(
+            16, "coin_shop", "Coin Economy Manager",
+            "مدیریت فروشگاه سکه، کیف پول و رسیدها", "margo:template:16:",
+            listOf(
+                TemplatePanelTab.DASHBOARD, TemplatePanelTab.STORE_PRODUCTS, TemplatePanelTab.STORE_ORDERS,
+                TemplatePanelTab.USERS, TemplatePanelTab.MESSAGES, TemplatePanelTab.SETTINGS, TemplatePanelTab.REPORTS
+            )
         )
     )
 

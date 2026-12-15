@@ -268,18 +268,14 @@ fun AdminShellScreen(
                                         bots = bots,
                                         searchQuery = uiState.globalSearch,
                                         initialSubFilter = false,
-                                        onUpdateUser = adminViewModel::updateUserGovernance,
-                                        onSyncRealUsers = adminViewModel::syncRealUsersFromBots,
-                                        isSyncing = uiState.isBusy
+                                        onUpdateUser = adminViewModel::updateUserGovernance
                                     )
                                     AdminSection.SUBSCRIPTIONS -> AdminUsersAndSubscriptionsSection(
                                         users = users,
                                         bots = bots,
                                         searchQuery = uiState.globalSearch,
                                         initialSubFilter = true,
-                                        onUpdateUser = adminViewModel::updateUserGovernance,
-                                        onSyncRealUsers = adminViewModel::syncRealUsersFromBots,
-                                        isSyncing = uiState.isBusy
+                                        onUpdateUser = adminViewModel::updateUserGovernance
                                     )
                                     AdminSection.FINANCIAL -> AdminFinancialSection(
                                         records = uiState.financialRecords,

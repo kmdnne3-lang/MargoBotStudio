@@ -3,6 +3,7 @@ package com.example.data.network
 import com.example.domain.model.ApiResult
 import com.example.domain.model.BotIdentity
 import com.example.domain.model.BotPlatform
+import com.example.domain.model.RubikaUpdatesPage
 import com.example.domain.model.WebhookDiagnostic
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -18,7 +19,7 @@ import org.json.JSONObject
  * All requests MUST be HTTP POST with Content-Type: application/json and valid JSON body.
  */
 class RubikaBotApiClient(
-    private val client: OkHttpClient = CloudflareApiClient.defaultOkHttpClient(),
+    private val client: OkHttpClient = CloudflareApiClient.fastBridgeOkHttpClient(),
     private val baseUrl: String = "https://botapi.rubika.ir/v3"
 ) {
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
@@ -51,7 +52,7 @@ class RubikaBotApiClient(
         if (token.isBlank()) return@withContext ApiResult.Error("توکن ربات روبیکا خالی است.")
         val cleanBase = workerBaseUrl.trim().trimEnd('/')
 
-        val updateRes = updateBotEndpoint(token, cleanBase, "ReceiveUpdate")
+        val updateRes = updateBotEndpoint(token, "$cleanBase/receiveUpdate", "ReceiveUpdate")
         if (updateRes is ApiResult.Error) {
             return@withContext ApiResult.Error(
                 "خطا در ثبت ReceiveUpdate روبیکا: ${updateRes.message}",
@@ -59,7 +60,7 @@ class RubikaBotApiClient(
             )
         }
 
-        val inlineRes = updateBotEndpoint(token, cleanBase, "ReceiveInlineMessage")
+        val inlineRes = updateBotEndpoint(token, "$cleanBase/receiveInlineMessage", "ReceiveInlineMessage")
         if (inlineRes is ApiResult.Error) {
             return@withContext ApiResult.Error(
                 "ReceiveUpdate ثبت شد اما خطا در ReceiveInlineMessage: ${inlineRes.message}",
@@ -68,8 +69,8 @@ class RubikaBotApiClient(
         }
 
         // Optional endpoint types supported by Rubika Bot API v3
-        val queryRes = updateBotEndpoint(token, cleanBase, "ReceiveQuery")
-        val selectionRes = updateBotEndpoint(token, cleanBase, "GetSelectionItem")
+        val queryRes = updateBotEndpoint(token, "$cleanBase/receiveQuery", "ReceiveQuery")
+        val selectionRes = updateBotEndpoint(token, "$cleanBase/getSelectionItem", "GetSelectionItem")
 
         val extraDetails = buildList {
             add("ReceiveUpdate ✓")
@@ -86,6 +87,31 @@ class RubikaBotApiClient(
                 detailMessage = extraDetails
             )
         )
+    }
+
+    /**
+     * Clears ALL Rubika webhook endpoints so Rubika routes both regular messages
+     * and inline_keypad callbacks to `getUpdates` for Live Bridge polling.
+     */
+    suspend fun clearWebhookEndpoints(
+        botToken: String,
+        @Suppress("UNUSED_PARAMETER") workerBaseUrl: String = ""
+    ): ApiResult<String> = withContext(Dispatchers.IO) {
+        val token = normalizeToken(botToken)
+        if (token.isBlank()) return@withContext ApiResult.Error("توکن ربات روبیکا خالی است.")
+        val r1 = updateBotEndpoint(token, "", "ReceiveUpdate")
+        val r2 = updateBotEndpoint(token, "", "ReceiveInlineMessage")
+        updateBotEndpoint(token, "", "ReceiveQuery")
+        updateBotEndpoint(token, "", "GetSelectionItem")
+        when {
+            r1 is ApiResult.Success && r2 is ApiResult.Success ->
+                ApiResult.Success("تمام وب‌هوک‌های روبیکا (پیام و دکمه‌های اینلاین) برای پل زنده پاک‌سازی شد.")
+            r1 is ApiResult.Success || r2 is ApiResult.Success ->
+                ApiResult.Success("حالت پل زنده (getUpdates) فعال شد.")
+            r1 is ApiResult.Error -> r1
+            r2 is ApiResult.Error -> r2
+            else -> ApiResult.Success("درخواست پاک‌سازی وب‌هوک ارسال شد.")
+        }
     }
 
     suspend fun updateBotEndpoint(
@@ -117,8 +143,68 @@ class RubikaBotApiClient(
         }
     }
 
+    suspend fun getFileDownloadUrl(
+        botToken: String,
+        fileId: String
+    ): ApiResult<String> = withContext(Dispatchers.IO) {
+        val token = normalizeToken(botToken)
+        if (token.isBlank() || fileId.isBlank()) {
+            return@withContext ApiResult.Error("شناسه فایل یا توکن خالی است.")
+        }
+        val payload = JSONObject().put("file_id", fileId.trim())
+        executeRubikaCall("$baseUrl/$token/getFile", payload) { root ->
+            val data = root.optJSONObject("data") ?: root
+            data.optString("download_url")
+                .ifBlank { root.optString("download_url") }
+        }
+    }
+
+    suspend fun getUpdates(
+        botToken: String,
+        offsetId: String? = null,
+        limit: Int = 20
+    ): ApiResult<RubikaUpdatesPage> = withContext(Dispatchers.IO) {
+        val token = normalizeToken(botToken)
+        if (token.isBlank()) return@withContext ApiResult.Error("توکن ربات روبیکا خالی است.")
+        val payload = JSONObject().put("limit", limit)
+        if (!offsetId.isNullOrBlank()) {
+            payload.put("offset_id", offsetId)
+        }
+        executeRubikaCall("$baseUrl/$token/getUpdates", payload) { root ->
+            val data = root.optJSONObject("data") ?: root
+            val arr = data.optJSONArray("updates") ?: root.optJSONArray("updates") ?: org.json.JSONArray()
+            val nextOffset = data.optString("next_offset_id").ifBlank { root.optString("next_offset_id") }
+            val items = buildList {
+                for (i in 0 until arr.length()) {
+                    add(arr.getJSONObject(i).toString())
+                }
+            }
+            RubikaUpdatesPage(
+                updatesJson = items,
+                nextOffsetId = nextOffset
+            )
+        }
+    }
+
+    suspend fun executeRawMethod(
+        botToken: String,
+        method: String,
+        payload: JSONObject
+    ): ApiResult<String> = withContext(Dispatchers.IO) {
+        val token = normalizeToken(botToken)
+        if (token.isBlank()) return@withContext ApiResult.Error("توکن ربات روبیکا خالی است.")
+        executeRubikaCall("$baseUrl/$token/${method.trim()}", payload) { root ->
+            root.optString("status", "OK")
+        }
+    }
+
     internal fun normalizeToken(raw: String): String {
-        return raw.trim().removePrefix("Bearer ").trim()
+        return raw.trim()
+            .replace("\n", "")
+            .replace("\r", "")
+            .replace(" ", "")
+            .removePrefix("Bearer ")
+            .trim()
     }
 
     private fun <T> executeRubikaCall(
@@ -130,6 +216,7 @@ class RubikaBotApiClient(
             val req = Request.Builder()
                 .url(url)
                 .header("Accept", "application/json")
+                .header("User-Agent", "Mozilla/5.0 (compatible; MargoBotStudio/3.0)")
                 .post(bodyJson.toString().toRequestBody(jsonMediaType))
                 .build()
 

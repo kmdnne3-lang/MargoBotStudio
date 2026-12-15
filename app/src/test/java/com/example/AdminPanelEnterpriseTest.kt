@@ -107,7 +107,7 @@ class AdminPanelEnterpriseTest {
     fun `auth lockout rbac permissions and csrf verification enforce zero trust`() = runTest {
         adminRepo.ensureBootstrapped()
         assertFalse(adminRepo.hasAnyAdmin())
-        assertEquals(15, db.adminDao().getAllTemplateConfigs().size)
+        assertEquals(16, db.adminDao().getAllTemplateConfigs().size)
 
         val setupRes = adminRepo.setupInitialSuperAdmin("rootadmin", "مدیر کل", "StrongPass!99")
         assertTrue(setupRes is ApiResult.Success)
@@ -206,7 +206,7 @@ class AdminPanelEnterpriseTest {
         // Router endpoints check
         val (dashStatus, dashBody) = adminRepo.apiRouter.dispatch("GET", "/api/admin/dashboard", ctx)
         assertEquals(200, dashStatus)
-        assertEquals(15, JSONObject(dashBody).getJSONObject("data").getInt("templatesCount"))
+        assertEquals(16, JSONObject(dashBody).getJSONObject("data").getInt("templatesCount"))
 
         val (mgrStatus, mgrBody) = adminRepo.apiRouter.dispatch("GET", "/api/admin/managers", ctx)
         assertEquals(200, mgrStatus)
@@ -288,6 +288,6 @@ class AdminPanelEnterpriseTest {
         )
         assertFalse(disabledOutcome.success)
         assertTrue(disabledOutcome.summaryMessage.contains("غیرفعال"))
-        assertEquals(15, BotTemplateCatalog.allTemplates.size)
+        assertEquals(16, BotTemplateCatalog.allTemplates.size)
     }
 }
