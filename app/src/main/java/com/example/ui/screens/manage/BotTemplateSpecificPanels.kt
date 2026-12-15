@@ -58,6 +58,8 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.example.data.local.DeployedBotEntity
 import com.example.domain.model.BotAiOrder
+import com.example.domain.model.BotCoinOrder
+import com.example.domain.model.BotCoinPackage
 import com.example.domain.model.BotAiPlan
 import com.example.domain.model.BotAiUserSummary
 import com.example.domain.model.BotStoreOrder
@@ -769,4 +771,580 @@ fun ReceiptMediaDialog(
             }
         }
     )
+}
+
+// ================= Anonymous Chat — Coin Purchase Management =================
+
+private fun coinPayAmount(p: BotCoinPackage): Long =
+    p.price - (p.price * p.discount.coerceIn(0, 90) / 100L)
+
+private fun coinStatusFa(status: String): String = when (status) {
+    "PENDING" -> "ثبت شده ⏳"
+    "AWAITING_RECEIPT" -> "در انتظار رسید 🧾"
+    "UNDER_REVIEW" -> "در انتظار بررسی 👀"
+    "PAID" -> "پرداخت شد 💳"
+    "REJECTED" -> "رد شده ❌"
+    "CANCELLED" -> "لغو شده 🚫"
+    "COMPLETED" -> "تکمیل شده ✅"
+    else -> status
+}
+
+private fun coinStatusColor(status: String): androidx.compose.ui.graphics.Color = when (status) {
+    "COMPLETED" -> SuccessGreen
+    "REJECTED", "CANCELLED" -> ErrorRed
+    else -> CloudflareOrange
+}
+
+@Composable
+@OptIn(ExperimentalLayoutApi::class)
+fun AnonChatCoinManagerPanel(
+    bot: DeployedBotEntity,
+    uiState: MargoUiState,
+    onApproveCoinOrder: (String) -> Unit,
+    onRejectCoinOrder: (String, String) -> Unit,
+    onRequestCoinReceipt: (String) -> Unit,
+    onSendCoinUserMessage: (String, String) -> Unit,
+    onSaveCoinPackages: (List<BotCoinPackage>) -> Unit,
+    onInspectReceipt: (platform: String, fileId: String) -> Unit
+) {
+    var pkgDraft by remember { mutableStateOf<List<BotCoinPackage>>(emptyList()) }
+    var editingPkg by remember { mutableStateOf<BotCoinPackage?>(null) }
+    var addingPkg by remember { mutableStateOf(false) }
+    var rejectOrderId by remember { mutableStateOf<String?>(null) }
+    var rejectReason by remember { mutableStateOf("") }
+    var msgOrderId by remember { mutableStateOf<String?>(null) }
+    var msgText by remember { mutableStateOf("") }
+    var statusFilter by remember { mutableStateOf("ALL") }
+
+    // keep draft in sync with loaded data
+    androidx.compose.runtime.LaunchedEffect(uiState.coinPackages) {
+        pkgDraft = uiState.coinPackages
+    }
+
+    val filters = listOf(
+        "ALL" to "همه سفارش‌ها",
+        "AWAITING_RECEIPT" to "سفارش‌های جدید",
+        "UNDER_REVIEW" to "رسیدهای در انتظار بررسی",
+        "COMPLETED" to "خریدهای تکمیل‌شده",
+        "REJECTED" to "ردشده",
+        "CANCELLED" to "لغوشده"
+    )
+    val filteredOrders = uiState.coinOrders.filter {
+        statusFilter == "ALL" || it.status == statusFilter
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+
+        // ---------- 1. Coin packages management ----------
+        Card(
+            shape = MaterialTheme.shapes.medium,
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.Rounded.CurrencyExchange, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Text("بسته‌های سکه (${pkgDraft.size})", style = MaterialTheme.typography.titleSmall)
+                }
+
+                if (pkgDraft.isEmpty()) {
+                    Text(
+                        text = "هنوز بسته‌ای تعریف نشده است. با دکمه «افزودن بسته» اولین بسته را بسازید.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    pkgDraft.sortedBy { it.sort }.forEachIndexed { idx, p ->
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = (if (p.active) "🟢 " else "🔴 ") + p.name + " — " + p.coins + " سکه",
+                                            fontWeight = FontWeight.SemiBold,
+                                            style = MaterialTheme.typography.bodyMedium
+                                        )
+                                        Text(
+                                            text = "قیمت: " + p.price + " ت" +
+                                                (if (p.discount > 0) " | تخفیف: " + p.discount + "% (پرداخت: " + coinPayAmount(p) + " ت)" else ""),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { editingPkg = p },
+                                        modifier = Modifier.testTag("edit_coin_pkg_${p.id}")
+                                    ) {
+                                        Icon(Icons.Rounded.Save, contentDescription = "ویرایش بسته", tint = MaterialTheme.colorScheme.primary)
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            pkgDraft = pkgDraft.filterNot { it.id == p.id }
+                                        },
+                                        modifier = Modifier.testTag("delete_coin_pkg_${p.id}")
+                                    ) {
+                                        Icon(Icons.Rounded.Delete, contentDescription = "حذف بسته", tint = ErrorRed)
+                                    }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    TextButton(
+                                        onClick = {
+                                            if (idx > 0) {
+                                                val sorted = pkgDraft.sortedBy { it.sort }
+                                                val a = sorted[idx - 1]
+                                                val b = sorted[idx]
+                                                pkgDraft = pkgDraft.map {
+                                                    when (it.id) {
+                                                        a.id -> it.copy(sort = b.sort)
+                                                        b.id -> it.copy(sort = a.sort)
+                                                        else -> it
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        enabled = idx > 0
+                                    ) {
+                                        Text("↑ بالاتر")
+                                    }
+                                    TextButton(
+                                        onClick = {
+                                            val sorted = pkgDraft.sortedBy { it.sort }
+                                            if (idx < sorted.size - 1) {
+                                                val a = sorted[idx + 1]
+                                                val b = sorted[idx]
+                                                pkgDraft = pkgDraft.map {
+                                                    when (it.id) {
+                                                        a.id -> it.copy(sort = b.sort)
+                                                        b.id -> it.copy(sort = a.sort)
+                                                        else -> it
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        enabled = idx < pkgDraft.size - 1
+                                    ) {
+                                        Text("↓ پایین‌تر")
+                                    }
+                                    TextButton(
+                                        onClick = {
+                                            pkgDraft = pkgDraft.map {
+                                                if (it.id == p.id) it.copy(active = !it.active) else it
+                                            }
+                                        }
+                                    ) {
+                                        Text(if (p.active) "غیرفعال‌سازی" else "فعال‌سازی")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = { addingPkg = true },
+                        enabled = !uiState.isManagingContent,
+                        modifier = Modifier.testTag("add_coin_pkg_btn")
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.size(6.dp))
+                        Text("افزودن بسته")
+                    }
+                    OutlinedButton(
+                        onClick = { onSaveCoinPackages(pkgDraft.sortedBy { it.sort }) },
+                        enabled = !uiState.isManagingContent && pkgDraft.isNotEmpty(),
+                        modifier = Modifier.testTag("save_coin_pkgs_btn")
+                    ) {
+                        Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.size(6.dp))
+                        Text("ذخیره تغییرات بسته‌ها")
+                    }
+                }
+            }
+        }
+
+        // ---------- 2. Coin purchase orders ----------
+        Card(
+            shape = MaterialTheme.shapes.medium,
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.AutoMirrored.Rounded.ReceiptLong, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Text("مدیریت خرید سکه (${uiState.coinOrders.size} سفارش)", style = MaterialTheme.typography.titleSmall)
+                }
+
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    filters.forEach { (key, label) ->
+                        FilterChip(
+                            selected = statusFilter == key,
+                            onClick = { statusFilter = key },
+                            label = { Text(label, style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                }
+
+                if (filteredOrders.isEmpty()) {
+                    Text(
+                        text = "سفارشی در این دسته وجود ندارد.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    filteredOrders.forEach { ord: BotCoinOrder ->
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = ord.id + " | " + ord.pkgName,
+                                        fontWeight = FontWeight.Bold,
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                    Text(
+                                        text = coinStatusFa(ord.status),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = coinStatusColor(ord.status)
+                                    )
+                                }
+                                Text(
+                                    text = "کاربر: " + ord.userId + " (" + ord.platform + ") | " + ord.coins + " سکه | " + ord.payAmount + " ت",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = "تاریخ خرید: " + ord.createdAt.take(16).replace("T", " ") +
+                                        " | رسیدها: " + ord.receipts.size,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                if (ord.rejectReason.isNotBlank()) {
+                                    Text(
+                                        text = "دلیل رد: " + ord.rejectReason,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = ErrorRed
+                                    )
+                                }
+                                if (ord.txId.isNotBlank()) {
+                                    Text(
+                                        text = "شناسه تراکنش شارژ: " + ord.txId,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = SuccessGreen
+                                    )
+                                }
+                                ord.receipts.lastOrNull()?.let { rc ->
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        if (rc.fileId.isNotBlank()) {
+                                            OutlinedButton(
+                                                onClick = { onInspectReceipt(rc.platform.ifBlank { ord.platform }, rc.fileId) },
+                                                enabled = !uiState.isManagingContent,
+                                                modifier = Modifier.testTag("coin_receipt_file_btn_${ord.id}")
+                                            ) {
+                                                Icon(Icons.AutoMirrored.Rounded.ReceiptLong, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(modifier = Modifier.size(6.dp))
+                                                Text("مشاهده رسید #" + rc.n + " 🧾", style = MaterialTheme.typography.labelSmall)
+                                            }
+                                        }
+                                        if (rc.text.isNotBlank()) {
+                                            Text(
+                                                text = "متن رسید: " + rc.text.take(120),
+                                                style = MaterialTheme.typography.bodySmall
+                                            )
+                                        }
+                                    }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    if (!ord.charged && ord.status != "COMPLETED") {
+                                        Button(
+                                            onClick = { onApproveCoinOrder(ord.id) },
+                                            enabled = !uiState.isManagingContent,
+                                            colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                            modifier = Modifier.testTag("approve_coin_order_${ord.id}")
+                                        ) {
+                                            Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(14.dp))
+                                            Spacer(modifier = Modifier.size(4.dp))
+                                            Text("تایید پرداخت ✅", style = MaterialTheme.typography.labelSmall)
+                                        }
+                                        OutlinedButton(
+                                            onClick = {
+                                                rejectOrderId = ord.id
+                                                rejectReason = ""
+                                            },
+                                            enabled = !uiState.isManagingContent,
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                            modifier = Modifier.testTag("reject_coin_order_${ord.id}")
+                                        ) {
+                                            Icon(Icons.Rounded.Close, contentDescription = null, tint = ErrorRed, modifier = Modifier.size(14.dp))
+                                            Spacer(modifier = Modifier.size(4.dp))
+                                            Text("رد پرداخت ❌", style = MaterialTheme.typography.labelSmall, color = ErrorRed)
+                                        }
+                                        OutlinedButton(
+                                            onClick = { onRequestCoinReceipt(ord.id) },
+                                            enabled = !uiState.isManagingContent,
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                        ) {
+                                            Text("درخواست رسید جدید 🧾", style = MaterialTheme.typography.labelSmall)
+                                        }
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            msgOrderId = ord.id
+                                            msgText = ""
+                                        },
+                                        enabled = !uiState.isManagingContent,
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                        modifier = Modifier.testTag("msg_coin_user_${ord.id}")
+                                    ) {
+                                        Text("ارسال پیام به کاربر 📨", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                                if (ord.statusHistory.isNotEmpty()) {
+                                    Text(
+                                        text = "🕘 تاریخچه: " + ord.statusHistory.takeLast(3).joinToString(" | "),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---------- dialogs ----------
+    editingPkg?.let { current ->
+        var name by remember(current.id) { mutableStateOf(current.name) }
+        var coins by remember(current.id) { mutableStateOf(current.coins.toString()) }
+        var price by remember(current.id) { mutableStateOf(current.price.toString()) }
+        var discount by remember(current.id) { mutableStateOf(current.discount.toString()) }
+        var desc by remember(current.id) { mutableStateOf(current.desc) }
+        var active by remember(current.id) { mutableStateOf(current.active) }
+        AlertDialog(
+            onDismissRequest = { editingPkg = null },
+            title = { Text("ویرایش بسته سکه") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("نام بسته") }, singleLine = true)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = coins,
+                            onValueChange = { coins = it.filter { ch -> ch.isDigit() } },
+                            label = { Text("تعداد سکه") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = price,
+                            onValueChange = { price = it.filter { ch -> ch.isDigit() } },
+                            label = { Text("قیمت (تومان)") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    OutlinedTextField(
+                        value = discount,
+                        onValueChange = { discount = it.filter { ch -> ch.isDigit() }.take(2) },
+                        label = { Text("تخفیف (درصد)") },
+                        singleLine = true
+                    )
+                    OutlinedTextField(value = desc, onValueChange = { desc = it }, label = { Text("توضیحات") })
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("بسته فعال باشد؟")
+                        Switch(checked = active, onCheckedChange = { active = it })
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val updated = BotCoinPackage(
+                            id = current.id,
+                            name = name.ifBlank { current.name },
+                            coins = coins.toIntOrNull() ?: current.coins,
+                            price = price.toLongOrNull() ?: current.price,
+                            discount = discount.toIntOrNull() ?: 0,
+                            desc = desc,
+                            active = active,
+                            sort = current.sort
+                        )
+                        pkgDraft = pkgDraft.map { if (it.id == current.id) updated else it }
+                        onSaveCoinPackages(pkgDraft.sortedBy { it.sort })
+                        editingPkg = null
+                    },
+                    enabled = name.isNotBlank() && (coins.toIntOrNull() ?: 0) > 0
+                ) {
+                    Text("ذخیره")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingPkg = null }) { Text("انصراف") }
+            }
+        )
+    }
+
+    if (addingPkg) {
+        var name by remember { mutableStateOf("") }
+        var coins by remember { mutableStateOf("") }
+        var price by remember { mutableStateOf("") }
+        var discount by remember { mutableStateOf("0") }
+        var desc by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { addingPkg = false },
+            title = { Text("افزودن بسته سکه جدید") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("نام بسته (مثلاً بسته طلایی)") }, singleLine = true)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = coins,
+                            onValueChange = { coins = it.filter { ch -> ch.isDigit() } },
+                            label = { Text("تعداد سکه") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = price,
+                            onValueChange = { price = it.filter { ch -> ch.isDigit() } },
+                            label = { Text("قیمت (تومان)") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    OutlinedTextField(
+                        value = discount,
+                        onValueChange = { discount = it.filter { ch -> ch.isDigit() }.take(2) },
+                        label = { Text("تخفیف (درصد، اختیاری)") },
+                        singleLine = true
+                    )
+                    OutlinedTextField(value = desc, onValueChange = { desc = it }, label = { Text("توضیحات") })
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val maxSort = pkgDraft.maxOfOrNull { it.sort } ?: 0
+                        val newPkg = BotCoinPackage(
+                            id = "cp_" + System.currentTimeMillis().toString(36),
+                            name = name,
+                            coins = coins.toIntOrNull() ?: 0,
+                            price = price.toLongOrNull() ?: 0L,
+                            discount = discount.toIntOrNull() ?: 0,
+                            desc = desc,
+                            active = true,
+                            sort = maxSort + 1
+                        )
+                        pkgDraft = pkgDraft + newPkg
+                        onSaveCoinPackages(pkgDraft.sortedBy { it.sort })
+                        addingPkg = false
+                    },
+                    enabled = name.isNotBlank() && (coins.toIntOrNull() ?: 0) > 0 && (price.toLongOrNull() ?: 0L) > 0
+                ) {
+                    Text("افزودن و ذخیره")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { addingPkg = false }) { Text("انصراف") }
+            }
+        )
+    }
+
+    rejectOrderId?.let { oid ->
+        AlertDialog(
+            onDismissRequest = { rejectOrderId = null },
+            title = { Text("رد پرداخت سفارش $oid") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("دلیل رد رسید برای کاربر ارسال می‌شود:")
+                    OutlinedTextField(
+                        value = rejectReason,
+                        onValueChange = { rejectReason = it },
+                        label = { Text("دلیل رد (مثلاً مبلغ واریزی ناقص است)") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onRejectCoinOrder(oid, rejectReason)
+                        rejectOrderId = null
+                    },
+                    enabled = rejectReason.isNotBlank()
+                ) {
+                    Text("رد پرداخت ❌")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { rejectOrderId = null }) { Text("انصراف") }
+            }
+        )
+    }
+
+    msgOrderId?.let { oid ->
+        AlertDialog(
+            onDismissRequest = { msgOrderId = null },
+            title = { Text("ارسال پیام به کاربر سفارش $oid") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("پیام از طریق همان ربات برای کاربر ارسال می‌شود:")
+                    OutlinedTextField(
+                        value = msgText,
+                        onValueChange = { msgText = it },
+                        label = { Text("متن پیام") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onSendCoinUserMessage(oid, msgText)
+                        msgOrderId = null
+                    },
+                    enabled = msgText.isNotBlank()
+                ) {
+                    Text("ارسال پیام 📨")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { msgOrderId = null }) { Text("انصراف") }
+            }
+        )
+    }
 }

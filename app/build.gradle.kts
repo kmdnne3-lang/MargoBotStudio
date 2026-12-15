@@ -16,7 +16,7 @@ android {
     applicationId = "com.aistudio.margobot.studio"
     minSdk = 24
     targetSdk = 36
-    versionCode = 10
+    versionCode = 9
     versionName = "1.9"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -63,17 +63,12 @@ android {
     compose = true
     buildConfig = true
   }
-  testOptions {
-    unitTests {
-      isIncludeAndroidResources = true
-      all {
-        // Maven Central is rate-limited (HTTP 429) in this environment;
-        // point Robolectric at a reliable mirror of Central.
-        it.systemProperty("robolectric.dependency.repo.url", "https://repo.huaweicloud.com/repository/maven/")
-        it.systemProperty("robolectric.dependency.repo.id", "huawei-mirror")
-      }
+  testOptions { unitTests { isIncludeAndroidResources = true
+    all { test ->
+      test.systemProperty("robolectric.dependency.repo.url", "https://maven.aliyun.com/repository/public")
+      test.systemProperty("robolectric.dependency.repo.id", "aliyun-robolectric")
     }
-  }
+  } }
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true

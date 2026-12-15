@@ -77,12 +77,9 @@ fun BotDeployScreen(
     onDeploy: (DeployBotRequest) -> Unit,
     onClearOutcome: () -> Unit,
     onManageBot: (String) -> Unit,
-    modifier: Modifier = Modifier,
-    templateConfig: com.example.data.local.TemplateConfigEntity? = null,
-    systemSettings: com.example.data.local.SystemSettingsEntity? = null
+    modifier: Modifier = Modifier
 ) {
     val template = remember(templateId) { BotTemplateCatalog.findById(templateId) }
-    val blockedByAdmin = (systemSettings?.maintenanceMode == true) || (templateConfig != null && (!templateConfig.isEnabled || templateConfig.isArchived))
     var selectedPlatform by remember { mutableStateOf(BotPlatform.RUBIKA) }
     var displayName by remember(templateId) { mutableStateOf(template.titleFa) }
     var workerName by remember(templateId) {
@@ -149,35 +146,6 @@ fun BotDeployScreen(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                if (blockedByAdmin) {
-                    item {
-                        Card(
-                            shape = MaterialTheme.shapes.medium,
-                            colors = CardDefaults.cardColors(containerColor = com.example.ui.theme.ErrorRed.copy(alpha = 0.14f)),
-                            border = BorderStroke(1.dp, com.example.ui.theme.ErrorRed)
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(14.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(Icons.Rounded.Warning, contentDescription = null, tint = com.example.ui.theme.ErrorRed)
-                                Text(
-                                    text = if (systemSettings?.maintenanceMode == true) {
-                                        "حالت تعمیرات سیستم فعال است؛ استقرار ربات جدید موقتاً متوقف شده است."
-                                    } else {
-                                        "این قالب توسط مدیر سیستم غیرفعال یا آرشیو شده است."
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = com.example.ui.theme.ErrorRed
-                                )
-                            }
-                        }
-                    }
-                }
-
                 if (!cfReady) {
                     item {
                         Card(
@@ -482,7 +450,6 @@ fun BotDeployScreen(
 
                 item {
                     val canDeploy = cfReady &&
-                        !blockedByAdmin &&
                         !uiState.isDeploying &&
                         (!needsTg || telegramToken.isNotBlank()) &&
                         (!needsRubika || rubikaToken.isNotBlank())

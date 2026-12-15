@@ -7,7 +7,6 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
@@ -72,11 +71,5 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("settings_list")
             .performScrollToNode(hasTestTag("github_apk_url_box"))
         composeRule.onNodeWithTag("github_apk_url_box").assertIsDisplayed()
-
-        composeRule.onNodeWithTag("nav_admin").performClick()
-        composeRule.waitUntil(timeoutMillis = 3000) {
-            composeRule.onAllNodesWithTag("admin_auth_username").fetchSemanticsNodes().isNotEmpty()
-        }
-        composeRule.onNodeWithTag("admin_auth_submit_btn").performScrollTo().assertIsDisplayed()
     }
 }

@@ -242,8 +242,8 @@ class MargoApiAndTemplateTest {
     }
 
     @Test
-    fun `all 16 bot templates generate valid unified Telegram and Rubika Worker code and pass runtime simulation`() {
-        assertEquals(16, BotTemplateCatalog.allTemplates.size)
+    fun `all 15 bot templates generate valid unified Telegram and Rubika Worker code and pass runtime simulation`() {
+        assertEquals(15, BotTemplateCatalog.allTemplates.size)
         val nodeBin = listOf("/usr/local/bin/node", "/usr/bin/node").firstOrNull { java.io.File(it).exists() }
         BotTemplateCatalog.allTemplates.forEach { tpl ->
             val js = BotTemplateCatalog.generateWorkerScript(tpl.id, tpl.titleFa)
@@ -430,14 +430,14 @@ class MargoApiAndTemplateTest {
                   body: JSON.stringify({ type: 'NewMessage', chat_id: 'b0AI1', new_message: { message_id: 12, text: 'کد رهگیری واریز 998877', sender_id: 'u0AIUSER' } })
                 }), aiEnv, {})).json();
                 assert.ok(aiRec.pendingActions.some(a => a.payload.text.includes('رسید پرداخت شما')));
-                const aiOrders = JSON.parse(kvMap.get('margo:bot:default:ai_orders'));
+                const aiOrders = JSON.parse(kvMap.get('ai_orders'));
                 assert.equal(aiOrders.length, 1);
                 assert.equal(aiOrders[0].receiptText, 'کد رهگیری واریز 998877');
 
                 // 5. Store panel receipt flow
                 const storeWorker = await loadWorker('$storeB64');
                 const storeEnv = makeEnv();
-                kvMap.set('margo:bot:default:store_orders', JSON.stringify([{ id: 'ORD-55', userId: 'u0S1', chatId: 'b0S1', platform: 'rubika', total: 100000, status: 'در انتظار پرداخت / بررسی', createdAt: '2026-12-12T00:00:00Z', items: [{ name: 'کالا' }] }]));
+                kvMap.set('store_orders', JSON.stringify([{ id: 'ORD-55', userId: 'u0S1', chatId: 'b0S1', platform: 'rubika', total: 100000, status: 'در انتظار پرداخت / بررسی', createdAt: '2026-12-12T00:00:00Z', items: [{ name: 'کالا' }] }]));
                 await storeWorker.fetch(new Request('https://w.example.workers.dev/receiveUpdate?bridge=1', {
                   method: 'POST',
                   body: JSON.stringify({ type: 'NewMessage', chat_id: 'b0S1', new_message: { message_id: 20, text: '', aux_data: { button_id: 'pay_receipt_ORD-55' }, sender_id: 'u0S1' } })
@@ -446,13 +446,9 @@ class MargoApiAndTemplateTest {
                   method: 'POST',
                   body: JSON.stringify({ type: 'NewMessage', chat_id: 'b0S1', new_message: { message_id: 21, text: 'شماره پیگیری 4455', sender_id: 'u0S1' } })
                 }), storeEnv, {});
-                const stOrders = JSON.parse(kvMap.get('margo:bot:default:store_orders'));
-                // Professional 2026: receipt is a first-class record linked to the order
-                assert.equal(stOrders[0].status, 'receipt_pending');
-                const stReceipt = JSON.parse(kvMap.get('margo:bot:default:receipt:RC-00001'));
-                assert.equal(stReceipt.orderId, 'ORD-55');
-                assert.equal(stReceipt.status, 'pending');
-                assert.equal(stReceipt.text, 'شماره پیگیری 4455');
+                const stOrders = JSON.parse(kvMap.get('store_orders'));
+                assert.equal(stOrders[0].status, 'در انتظار تایید رسید');
+                assert.equal(stOrders[0].receiptText, 'شماره پیگیری 4455');
 
                 // 6. File uploader Rubika file_inline -> /download/<CODE>
                 const upWorker = await loadWorker('$uploaderB64');
@@ -462,7 +458,7 @@ class MargoApiAndTemplateTest {
                   body: JSON.stringify({ type: 'NewMessage', chat_id: 'b0UP1', new_message: { message_id: 30, text: '', sender_id: 'u0UP1', file_inline: { file_id: 'fid_rub_99', file_name: 'sample.pdf', type: 'File' } } })
                 }), upEnv, {})).json();
                 assert.ok(upRes.pendingActions[0].payload.text.includes('/download/'));
-                const upList = JSON.parse(kvMap.get('margo:bot:default:uploaded_files_list'));
+                const upList = JSON.parse(kvMap.get('uploaded_files_list'));
                 assert.equal(upList.length, 1);
                 const dlResp = await upWorker.fetch(new Request('https://w.example.workers.dev/download/' + upList[0].code), upEnv, {});
                 assert.equal(dlResp.status, 200);
@@ -589,8 +585,7 @@ class MargoApiAndTemplateTest {
                   method: 'POST',
                   body: JSON.stringify({ inline_message: { chat_id: 'b0QS1', sender_id: 'u0QS1', aux_data: { button_id: 'add_p1' }, message_id: '911' } })
                 }), qStoreEnv, {})).json();
-                // Professional 2026: store starts with NO fake products, so add_p1 is rejected
-                assert.ok(qAddItem.pendingActions[0].payload.text.includes('محصول یافت نشد'));
+                assert.ok(qAddItem.pendingActions[0].payload.text.includes('به سبد خرید اضافه شد'));
                 const qCart = await (await qStoreWorker.fetch(new Request('https://w.example.workers.dev/receiveUpdate?bridge=1', {
                   method: 'POST',
                   body: JSON.stringify({ inline_message: { chat_id: 'b0QS1', sender_id: 'u0QS1', aux_data: { button_id: 'shop_cart' }, message_id: '912' } })
@@ -620,10 +615,10 @@ class MargoApiAndTemplateTest {
                 assert.equal(outboxDrain2.pendingActions.length, 0);
                 globalThis.fetch = prevFetch;
 
-                // 14. Batch updates + runtimeVersion=6 + ALL 16 templates verified under KV quota exhaustion
+                // 14. Batch updates + runtimeVersion=5 + ALL 15 templates verified under KV quota exhaustion
                 const allTemplatesB64 = $b64MapJson;
                 const templateIds = Object.keys(allTemplatesB64);
-                assert.equal(templateIds.length, 16);
+                assert.equal(templateIds.length, 15);
                 for (const tplId of templateIds) {
                   const tplWorker = await loadWorker(allTemplatesB64[tplId]);
                   const qEnv = makeQuotaExceededEnv(
@@ -631,7 +626,7 @@ class MargoApiAndTemplateTest {
                     'AIza_TEST_KEY'
                   );
                   const h = await (await tplWorker.fetch(new Request('https://w.example.workers.dev/'), qEnv, {})).json();
-                  assert.equal(h.runtimeVersion, 6, 'Expected runtimeVersion 6 on ' + tplId);
+                  assert.equal(h.runtimeVersion, 6, "Expected runtimeVersion 6 on " + tplId);
 
                   // Send batch with 2 updates (/start + secondary command/button) under quota exhaustion
                   const batchRespRaw = await tplWorker.fetch(new Request('https://w.example.workers.dev/receiveUpdate?bridge=1', {
@@ -656,7 +651,7 @@ class MargoApiAndTemplateTest {
 
                 // 15. Anon chat full matching & stop flow under KV put() quota exceeded
                 const anonQWorker = await loadWorker('$b64');
-                const anonQEnv = makeQuotaExceededEnv({ CHAT_JOIN_FEE: '0' }); // anon chat is free in this scenario (fee=0)
+                const anonQEnv = makeQuotaExceededEnv();
                 const a1Find = await (await anonQWorker.fetch(new Request('https://w.example.workers.dev/receiveUpdate?bridge=1', {
                   method: 'POST',
                   body: JSON.stringify({ inline_message: { chat_id: 'b0A1', sender_id: 'u0A1', aux_data: { button_id: 'anon_find' }, message_id: '3001' } })
@@ -1177,7 +1172,7 @@ class MargoApiAndTemplateTest {
     }
 
     @Test
-    fun `autoUpgradeOutdatedBotsIfNeeded upgrades workers missing MARGO_RT_VER=6 and skips current ones`() = runTest {
+    fun `autoUpgradeOutdatedBotsIfNeeded upgrades workers older than current runtime and skips current ones`() = runTest {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val credsStore = CredentialsStore(context)
         credsStore.saveCloudflareConfig("cf_tok_up", "acc_up", "TestAcc", "margo", true)

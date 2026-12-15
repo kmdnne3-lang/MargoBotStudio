@@ -80,6 +80,11 @@ fun BotDetailManageScreen(
     onDeleteAiPlan: (DeployedBotEntity, String) -> Unit,
     onApproveAiOrder: (DeployedBotEntity, String, Boolean) -> Unit,
     onGrantAiCredits: (DeployedBotEntity, String, Int, Int, Boolean) -> Unit,
+    onApproveCoinOrder: (DeployedBotEntity, String) -> Unit,
+    onRejectCoinOrder: (DeployedBotEntity, String, String) -> Unit,
+    onRequestCoinReceipt: (DeployedBotEntity, String) -> Unit,
+    onSendCoinUserMessage: (DeployedBotEntity, String, String) -> Unit,
+    onSaveCoinPackages: (DeployedBotEntity, List<com.example.domain.model.BotCoinPackage>) -> Unit,
     onDeleteUploadedFile: (DeployedBotEntity, String) -> Unit,
     onInspectReceipt: (DeployedBotEntity, String, String) -> Unit,
     onClearReceiptUrl: () -> Unit,
@@ -279,6 +284,11 @@ fun BotDetailManageScreen(
                         onGrantAiCredits = { uid, credits, days, unlimited ->
                             onGrantAiCredits(bot, uid, credits, days, unlimited)
                         },
+                        onApproveCoinOrder = { oid -> onApproveCoinOrder(bot, oid) },
+                        onRejectCoinOrder = { oid, reason -> onRejectCoinOrder(bot, oid, reason) },
+                        onRequestCoinReceipt = { oid -> onRequestCoinReceipt(bot, oid) },
+                        onSendCoinUserMessage = { oid, msg -> onSendCoinUserMessage(bot, oid, msg) },
+                        onSaveCoinPackages = { pkgs -> onSaveCoinPackages(bot, pkgs) },
                         onDeleteUploadedFile = { code -> onDeleteUploadedFile(bot, code) },
                         onInspectReceipt = { plat, fid -> onInspectReceipt(bot, plat, fid) },
                         onClearReceiptUrl = onClearReceiptUrl,
